@@ -1,0 +1,278 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { INSTRUCCION } from './instruccion'
+
+const DATOS = 'C:/datos'
+const AREA = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} }
+const BOTON = { plugin: 'voz', component: 'AbovePrompt', props: AREA } as const
+
+type Pedido = { url: string; method: string; body: string }
+
+/** El servicio de voz, el disco y los programas, como los ve el plugin. */
+function mundo(
+  on: On,
+  {
+    prendido = true,
+    teclas = true,
+    preparacion = 'lista',
+    prep = {} as Record<string, unknown>,
+    version = '0.1.0',
+    uvRoto = false,
+    store = {} as Record<string, unknown>,
+  } = {},
+) {
+  const pedidos: Pedido[] = []
+  const programas: string[][] = []
+  const carpetas: (string | undefined)[] = []
+  const escritos: { path: string; text: string }[] = []
+  mock.store(on, store)
+  mock.env(on, { USERPROFILE: 'C:/Users/ana', HOME: '/Users/ana' })
+  const reloj = mock.clock(on)
+  on('session.machine', () => ({ value: { sysname: 'Windows_NT', release: '10', machine: 'x86_64', packageManagers: [], runtimes: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: { command: 'voz' } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: DATOS } }))
+  on('http.fetch', (_, e) => {
+    pedidos.push({ url: e.url, method: e.init?.method ?? 'GET', body: String(e.init?.body ?? '') })
+    if (!prendido) throw new Error('ECONNREFUSED')
+    const text = e.url.endsWith('/estado') ? JSON.stringify({ ok: true, motor: 'piper', teclas }) : '{"ok":true}'
+    return { value: { status: 200, ok: true, headers: {}, text } }
+  })
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('preparacion.json'))
+      return { value: JSON.stringify({ paso: preparacion, detalle: 'bajando la voz', version: '0.1.0', python: 'C:/py/python.exe', latido: 0, ...prep }) }
+    if (e.path.endsWith('plugin.json')) return { value: JSON.stringify({ name: 'voz', version }) }
+    throw new Error('ENOENT')
+  })
+  on('fs.write', (_, e) => {
+    escritos.push({ path: e.path, text: e.text })
+    return { value: undefined }
+  })
+  on('process.run', (_, e) => {
+    programas.push([...e.argv])
+    carpetas.push(e.init?.cwd)
+    const stdout = e.argv.includes('find') ? 'C:/py/python.exe' : ''
+    const cero = e.argv[0] ?? ''
+    const roto = uvRoto && (cero.includes('uv') || cero === 'powershell' || cero === 'sh')
+    return { value: { exitCode: roto ? 1 : 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const lanzados = (que: 'servicio' | 'preparar') =>
+    programas.filter(a => a.some(x => x.endsWith('lanzar.py')) && a.includes('--preparar') === (que === 'preparar'))
+  return { pedidos, programas, carpetas, escritos, reloj, lanzados, dichos: () => pedidos.filter(p => p.url.endsWith('/decir')).map(p => JSON.parse(p.body).texto) }
+}
+
+async function comando($: any, args: string, cwd = 'C:/Proyectos/a b') {
+  await $.session.start({ cwd, surface: 'terminal', isInteractive: true })
+  const r = await $.command.run({ command: 'voz', args })
+  return String(r.text ?? '')
+}
+
+test('instruccion_con_voz_prendida', async ($, on) => {
+  mundo(on)
+  on('classic.UserPromptSubmit', () => ({}))
+  const r = await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })
+  expect(r.additionalContext).toEqual([INSTRUCCION])
+})
+
+test('sin_instruccion_si_apagada', async ($, on) => {
+  mundo(on, { store: { preferencia: 'apagada' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  const r = await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })
+  expect(r.additionalContext ?? []).toEqual([])
+})
+
+test('sin_instruccion_si_silenciado', async ($, on) => {
+  mundo(on, { store: { silenciados: ['c:/p'] } })
+  on('classic.UserPromptSubmit', () => ({}))
+  const r = await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p/sub' })
+  expect(r.additionalContext ?? []).toEqual([])
+})
+
+test('stop_dice_el_resumen', async ($, on) => {
+  const m = mundo(on)
+  on('classic.Stop', () => ({}))
+  await $.classic.Stop({ stop_hook_active: false, last_assistant_message: 'Hice todo.\n\n<!-- voz: Listo, pasan las pruebas. -->', cwd: 'C:/p' })
+  expect(m.dichos()).toEqual(['Listo, pasan las pruebas.'])
+})
+
+test('aviso_permiso', async ($, on) => {
+  const m = mundo(on)
+  on('classic.Notification', () => ({}))
+  await $.classic.Notification({ message: 'x', notification_type: 'permission_prompt', cwd: 'C:/p' })
+  expect(m.dichos()).toEqual(['Claude te pide permiso.'])
+})
+
+test('boton_alterna', async ($, on) => {
+  const m = mundo(on)
+  for (const surface of ['vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...BOTON, surface })
+    expect((await ui.find({ type: 'Button' }))?.props.label).toBe('🔊')
+    await ui.press({ key: 'voz' })
+    expect(m.pedidos.some(p => p.url.endsWith('/callar'))).toBe(true)
+    expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(true)
+    expect((await ui.find({ type: 'Button' }))?.props.label).toBe('🔇')
+    await ui.press({ key: 'voz' })
+    expect((await ui.find({ type: 'Button' }))?.props.label).toBe('🔊')
+    await ui.unmount()
+  }
+})
+
+test('apagada_no_se_prende_sola', async ($, on) => {
+  const m = mundo(on, { prendido: false, store: { preferencia: 'apagada' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })
+  expect(m.programas).toEqual([])
+  expect(m.pedidos).toEqual([])
+})
+
+test('prendida_y_caida_la_lanza_sin_hacer_esperar', async ($, on) => {
+  const m = mundo(on, { prendido: false })
+  on('classic.UserPromptSubmit', () => ({}))
+  const r = await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })
+  expect(r.additionalContext).toEqual([INSTRUCCION])
+  expect(m.programas).toEqual([])
+  await m.reloj.settle()
+  expect(m.lanzados('servicio').length).toBe(1)
+  expect(m.lanzados('servicio')[0]?.[0]).toBe('C:/py/python.exe')
+  expect(m.pedidos.some(p => p.url.endsWith('/activa'))).toBe(false)
+})
+
+test('preparando_muestra_reloj', async ($, on) => {
+  mundo(on, { prendido: false, preparacion: 'paquetes' })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  expect((await ui.find({ type: 'Button' }))?.props.label).toBe('⏳')
+  await ui.unmount()
+  expect(await comando($, '')).toContain('Preparando la voz')
+})
+
+test('teclas_sin_permiso', async ($, on) => {
+  mundo(on, { teclas: false })
+  expect(await comando($, '')).toContain('Las teclas no andan')
+})
+
+test('silencio_con_espacios', async ($, on) => {
+  mundo(on)
+  on('classic.UserPromptSubmit', () => ({}))
+  expect(await comando($, 'silencio', 'C:/Mis Proyectos/a b')).toContain('a b queda callado')
+  for (const [cwd, callado] of [['C:/Mis Proyectos/a b', true], ['C:/Mis Proyectos/a b/sub', true], ['C:/Mis Proyectos/a bc', false]] as const) {
+    const r = await $.classic.UserPromptSubmit({ prompt: 'hola', cwd })
+    expect((r.additionalContext ?? []).length === 0).toBe(callado)
+  }
+})
+
+test('servicio_caido_no_molesta', async ($, on) => {
+  mundo(on, { prendido: false })
+  on('classic.Stop', () => ({ additionalContext: ['abajo'] }))
+  on('classic.Notification', () => ({}))
+  const r = await $.classic.Stop({ stop_hook_active: false, last_assistant_message: '<!-- voz: Hola. -->', cwd: 'C:/p' })
+  expect(r.additionalContext).toEqual(['abajo'])
+  await $.classic.Notification({ message: 'x', notification_type: 'agent_needs_input', cwd: 'C:/p' })
+})
+
+test('uv_corre_fuera_del_proyecto', async ($, on) => {
+  const m = mundo(on, { prendido: false, preparacion: 'nada' })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/proyecto-ajeno' })
+  await m.reloj.settle()
+  const deUv = m.programas.map((a, i) => [a, m.carpetas[i]] as const).filter(([a]) => a.includes('python') || a.some(x => x.endsWith('.py')))
+  expect(deUv.length > 0).toBe(true)
+  for (const [argv, cwd] of deUv) {
+    expect(cwd === undefined || cwd.includes('proyecto-ajeno')).toBe(false)
+    if (argv[1] === 'python') expect(argv.includes('--no-config')).toBe(true)
+    if (argv[2] === 'find') expect(argv.includes('--managed-python')).toBe(true)
+  }
+})
+
+test('no_relanza_enseguida', async ($, on) => {
+  const m = mundo(on, { prendido: false })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.classic.UserPromptSubmit({ prompt: 'uno', cwd: 'C:/p' })
+  await m.reloj.settle()
+  await m.reloj.advance(10_000)
+  await $.classic.UserPromptSubmit({ prompt: 'dos', cwd: 'C:/p' })
+  await m.reloj.settle()
+  expect(m.lanzados('servicio').length).toBe(1)
+})
+
+test('tras_tres_fallos_deja_de_pedir_el_resumen', async ($, on) => {
+  const m = mundo(on, { prendido: false })
+  on('classic.UserPromptSubmit', () => ({}))
+  for (let i = 0; i < 3; i++) {
+    await $.classic.UserPromptSubmit({ prompt: 'x', cwd: 'C:/p' })
+    await m.reloj.settle()
+    await m.reloj.advance(60_000)
+  }
+  const r = await $.classic.UserPromptSubmit({ prompt: 'x', cwd: 'C:/p' })
+  await m.reloj.settle()
+  expect(r.additionalContext ?? []).toEqual([])
+  expect(m.lanzados('servicio').length).toBe(3)
+  expect(await comando($, '')).toContain('no arranca')
+})
+
+test('actualizacion_vuelve_a_preparar', async ($, on) => {
+  const m = mundo(on, { prendido: false, prep: { version: '0.0.9' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  const r = await $.classic.UserPromptSubmit({ prompt: 'x', cwd: 'C:/p' })
+  await m.reloj.settle()
+  expect(r.additionalContext ?? []).toEqual([])
+  expect(m.lanzados('preparar').length).toBe(1)
+  expect(m.lanzados('servicio').length).toBe(0)
+})
+
+test('preparacion_en_curso_no_se_duplica', async ($, on) => {
+  const m = mundo(on, { prendido: false, preparacion: 'voz', prep: { latido: 0 } })
+  on('classic.UserPromptSubmit', () => ({}))
+  await m.reloj.set(20_000)
+  await $.classic.UserPromptSubmit({ prompt: 'x', cwd: 'C:/p' })
+  await m.reloj.settle()
+  expect(m.lanzados('preparar').length).toBe(0)
+})
+
+test('preparacion_cortada_se_retoma', async ($, on) => {
+  const m = mundo(on, { prendido: false, preparacion: 'voz', prep: { latido: 0 } })
+  on('classic.UserPromptSubmit', () => ({}))
+  await m.reloj.set(5 * 60 * 1000)
+  await $.classic.UserPromptSubmit({ prompt: 'x', cwd: 'C:/p' })
+  await m.reloj.settle()
+  expect(m.lanzados('preparar').length).toBe(1)
+})
+
+test('error_de_preparacion_no_reintenta_cada_pedido', async ($, on) => {
+  const m = mundo(on, { prendido: false, preparacion: 'error', store: { ultimoIntento: 0 } })
+  on('classic.UserPromptSubmit', () => ({}))
+  await m.reloj.set(10 * 60 * 1000)
+  await $.classic.UserPromptSubmit({ prompt: 'x', cwd: 'C:/p' })
+  await m.reloj.settle()
+  expect(m.programas).toEqual([])
+  expect(await comando($, '')).toContain('No se pudo preparar la voz')
+})
+
+test('sin_uv_queda_el_error_a_la_vista', async ($, on) => {
+  const m = mundo(on, { prendido: false, preparacion: 'nada', uvRoto: true })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.classic.UserPromptSubmit({ prompt: 'x', cwd: 'C:/p' })
+  await m.reloj.settle()
+  const escrito = m.escritos.find(w => w.path.endsWith('preparacion.json'))
+  expect(escrito && JSON.parse(escrito.text).paso).toBe('error')
+  expect(m.programas.some(a => a.includes('irm https://astral.sh/uv/install.ps1 | iex') || a.includes('curl -LsSf https://astral.sh/uv/install.sh | sh'))).toBe(true)
+})
+
+test('prender_dice_que_se_esta_prendiendo', async ($, on) => {
+  mundo(on, { prendido: false, store: { preferencia: 'apagada' } })
+  expect(await comando($, 'prender')).toContain('se está prendiendo')
+})
+
+test('sesion_no_interactiva_no_actua', async ($, on) => {
+  const m = mundo(on, { prendido: false })
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.Stop', () => ({}))
+  await $.session.start({ cwd: 'C:/p', surface: 'terminal', isInteractive: false })
+  const r = await $.classic.UserPromptSubmit({ prompt: 'x', cwd: 'C:/p' })
+  await $.classic.Stop({ stop_hook_active: false, last_assistant_message: '<!-- voz: Hola. -->', cwd: 'C:/p' })
+  await m.reloj.settle()
+  expect(r.additionalContext ?? []).toEqual([])
+  expect(m.programas).toEqual([])
+  expect(m.dichos()).toEqual([])
+})

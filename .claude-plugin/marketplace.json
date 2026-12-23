@@ -1,0 +1,11 @@
+{
+  "name": "voz-para-claude-code",
+  "owner": { "name": "pierorepp90" },
+  "plugins": [
+    {
+      "name": "voz",
+      "source": "./",
+      "description": "Claude Code te habla en castellano: lee el cierre de cada respuesta y te avisa cuando te necesita."
+    }
+  ]
+}

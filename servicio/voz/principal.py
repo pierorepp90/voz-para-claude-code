@@ -1,0 +1,150 @@
+"""Arranque del servicio de voz: python -m voz.principal"""
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import threading
+import time
+import tomllib
+from pathlib import Path
+
+from .cola import Cola
+from .locutor import Locutor
+from .motores import crear_motor
+from .reproductor import Reproductor
+from .servidor import crear_servidor
+
+CARPETA_VOZ = Path(__file__).resolve().parents[1]  # servicio/: config.toml por defecto; en el plugin mandan las VOZ_*
+log = logging.getLogger("voz")
+
+
+def leer_config() -> dict:
+    ruta = Path(os.environ.get("VOZ_CONFIG") or CARPETA_VOZ / "config.toml")
+    with open(ruta, "rb") as f:
+        return tomllib.load(f)
+
+
+def leer_pausa(config: dict, clave: str, defecto_ms: int) -> float:
+    """Pausa en segundos; un valor mal escrito usa el normal y uno negativo queda en cero."""
+    try:
+        return max(0.0, float(config.get(clave, defecto_ms))) / 1000
+    except (TypeError, ValueError):
+        log.warning("%s inválido en config.toml, uso %s ms", clave, defecto_ms)
+        return defecto_ms / 1000
+
+
+def escucha_andando(escucha, espera: float = 0.3) -> bool:
+    """Si una escucha de pynput quedó andando. En Mac sin permiso no lanza error: sin Accesibilidad queda
+    con IS_TRUSTED = False, y sin Monitoreo de entrada su hilo termina enseguida."""
+    try:
+        escucha.wait()
+        time.sleep(espera)
+        return bool(escucha.is_alive()) and getattr(escucha, "IS_TRUSTED", True) is not False
+    except Exception:
+        return False
+
+
+def main() -> int:
+    logging.basicConfig(
+        filename=os.environ.get("VOZ_REGISTRO") or CARPETA_VOZ / "registro.txt",
+        encoding="utf-8",
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    try:
+        config = leer_config()
+        config["motor"]
+    except Exception as e:
+        log.error("config.toml inválido: %s", e)
+        return 1
+    puerto = int(config.get("puerto", 17890))
+    cola = Cola()
+    apagando = threading.Event()
+    teclas_ok = {"valor": True}  # en Mac, sin permiso de Accesibilidad las teclas no se registran
+
+    try:
+        servidor = crear_servidor(
+            puerto, cola, callar=lambda: locutor.callar(), apagar=lambda: apagar(), motor_nombre=config["motor"],
+            guardar_detalle=lambda texto, sesion=None: locutor.guardar_detalle(texto, sesion),
+            marcar_activa=lambda sesion: locutor.marcar_activa(sesion),
+            teclas=lambda: teclas_ok["valor"],
+        )
+    except OSError as e:
+        log.error("el puerto %s está ocupado (¿la voz ya está prendida?): %s", puerto, e)
+        return 1
+
+    def apagar():
+        apagando.set()
+        threading.Thread(target=servidor.shutdown, daemon=True).start()
+
+    log.info("cargando motor %s %s", config["motor"], config.get("opciones", {}))
+    try:
+        motor = crear_motor(config["motor"], config.get("opciones", {}))
+        motor.sintetizar("Hola.")  # calienta el modelo
+    except Exception:
+        log.exception("no se pudo cargar el motor")
+        servidor.server_close()
+        return 1
+    locutor = Locutor(
+        motor,
+        Reproductor(),
+        cola,
+        pausa_frase=leer_pausa(config, "pausa_frase_ms", 250),
+        pausa_parrafo=leer_pausa(config, "pausa_parrafo_ms", 400),
+    )
+
+    def trabajar():
+        while not apagando.is_set():
+            try:
+                locutor.procesar_uno(timeout=0.5)
+            except Exception:
+                log.exception("error al reproducir")
+
+    threading.Thread(target=trabajar, daemon=True).start()
+
+    try:
+        from pynput import keyboard
+
+        teclas = keyboard.GlobalHotKeys(
+            {
+                config.get("tecla_callar", "<ctrl>+<alt>+m"): locutor.callar,
+                config.get("tecla_pausa", "<ctrl>+<alt>+n"): locutor.alternar_pausa,
+                config.get("tecla_detalle", "<ctrl>+<alt>+d"): locutor.leer_detalle,
+            }
+        )
+        teclas.start()
+        if not escucha_andando(teclas):
+            teclas_ok["valor"] = False
+            log.warning("las teclas de la voz no andan (en Mac: falta permiso de Accesibilidad o de Monitoreo de entrada)")
+    except Exception:
+        teclas_ok["valor"] = False
+        log.exception("no se pudieron registrar las teclas de la voz")
+
+    if config.get("callar_al_escribir", True):
+        try:
+            from pynput import keyboard
+
+            from .teclado import Escritura
+
+            escritura = Escritura(locutor.callar)
+            escucha = keyboard.Listener(on_press=escritura.al_apretar, on_release=escritura.al_soltar)
+            escucha.start()
+            if not escucha_andando(escucha):
+                teclas_ok["valor"] = False
+                log.warning("no se puede escuchar el teclado para callar al escribir (en Mac: falta permiso)")
+        except Exception:
+            teclas_ok["valor"] = False
+            log.exception("no se pudo escuchar el teclado para callar al escribir")
+
+    log.info("voz prendida en 127.0.0.1:%s", puerto)
+    try:
+        servidor.serve_forever()
+    finally:
+        servidor.server_close()
+        log.info("voz apagada")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

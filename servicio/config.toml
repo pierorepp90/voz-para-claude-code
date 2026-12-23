@@ -1,0 +1,14 @@
+# Configuración del servicio de voz. Después de cambiarla, apagá y prendé la voz.
+motor = "piper"
+puerto = 17890
+tecla_callar = "<ctrl>+<alt>+m"
+tecla_pausa = "<ctrl>+<alt>+n"
+tecla_detalle = "<ctrl>+<alt>+d"
+# silencio después de cada frase y entre párrafos o puntos de una lista, en milisegundos
+pausa_frase_ms = 250
+pausa_parrafo_ms = 400
+# callarse al empezar a escribir: Enter, espacio, tres teclas seguidas o Ctrl+D (no una tecla suelta, flechas ni atajos)
+callar_al_escribir = true
+
+[opciones]
+voz = "es_AR-daniela-high"

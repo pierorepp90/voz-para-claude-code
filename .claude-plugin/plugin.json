@@ -1,0 +1,7 @@
+{
+  "name": "voz",
+  "version": "0.1.0",
+  "description": "Claude Code te habla en castellano: lee el cierre de cada respuesta y te avisa cuando te necesita.",
+  "license": "GPL-3.0-or-later",
+  "types": "./types/index.d.ts"
+}

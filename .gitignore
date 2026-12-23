@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+.paquetes/
+/modelos/
+*.parte
+registro.txt
+.claude-plugin/types/
+.superpowers/
