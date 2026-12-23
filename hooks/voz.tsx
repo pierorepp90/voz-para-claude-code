@@ -335,7 +335,7 @@ export const register: Register = on => {
     } catch {
       return { deny: 'No pude apagar el micrófono: la persona lo apaga con el 🎙️.' }
     }
-    return { result: { apagado: true }, content: [{ type: 'text', text: 'Micrófono apagado. La persona lo vuelve a prender con el 🎙️ o con /voz escuchar.' }] }
+    return { result: 'Micrófono apagado. La persona lo vuelve a prender con el 🎙️ o con /voz escuchar.' }
   })
 
   on('classic.UserPromptSubmit', async ($, e, next) => {

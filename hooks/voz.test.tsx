@@ -782,7 +782,9 @@ test('claude_puede_apagar_el_microfono', async ($, on) => {
   await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
   expect(m.herramientas).toEqual(['apagar_microfono'])
   const r: any = await $.tool.run({ tool: 'mcp__voz__apagar_microfono', input: {} })
-  expect(JSON.stringify(r)).toContain('🎙️')
+  // el motor sólo acepta como resultado un texto, una lista de bloques o nada: un objeto rompe la llamada
+  expect(typeof r.result).toBe('string')
+  expect(r.result).toContain('🎙️')
   const pedido = m.pedidos.filter(p => p.url.endsWith('/microfono')).pop()
   expect(JSON.parse(pedido!.body).prendido).toBe(false)
 })
