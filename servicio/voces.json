@@ -3,6 +3,7 @@
   "voces": {
     "daniela": {
       "nombre": "Daniela (Argentina)",
+      "corto": "Argentina (W)",
       "ruta": "es_AR/daniela/high",
       "modelo": "es_AR-daniela-high",
       "archivos": {
@@ -13,6 +14,7 @@
     },
     "claude": {
       "nombre": "Claude (México)",
+      "corto": "México (M)",
       "ruta": "es_MX/claude/high",
       "modelo": "es_MX-claude-high",
       "archivos": {
@@ -23,6 +25,7 @@
     },
     "ald": {
       "nombre": "Ald (México)",
+      "corto": "México (M) 2",
       "ruta": "es_MX/ald/medium",
       "modelo": "es_MX-ald-medium",
       "archivos": {
@@ -33,6 +36,7 @@
     },
     "davefx": {
       "nombre": "Davefx (España)",
+      "corto": "España (M)",
       "ruta": "es_ES/davefx/medium",
       "modelo": "es_ES-davefx-medium",
       "archivos": {
@@ -43,6 +47,7 @@
     },
     "carlfm": {
       "nombre": "Carlfm (España)",
+      "corto": "España (M) 2",
       "ruta": "es_ES/carlfm/medium",
       "modelo": "es_ES-carlfm-medium",
       "archivos": {
@@ -53,6 +58,7 @@
     },
     "sharvard-mujer": {
       "nombre": "Sharvard mujer (España)",
+      "corto": "España (W)",
       "ruta": "es_ES/sharvard/medium",
       "modelo": "es_ES-sharvard-medium",
       "archivos": {
@@ -64,6 +70,7 @@
     },
     "sharvard-hombre": {
       "nombre": "Sharvard hombre (España)",
+      "corto": "España (M) 3",
       "ruta": "es_ES/sharvard/medium",
       "modelo": "es_ES-sharvard-medium",
       "archivos": {

@@ -47,7 +47,7 @@ type $ = EngineInterface
 const estado = atom({ plugin: 'voz', key: 'estado' } as const, 'prendida' as VozEstado)
 const nivel = atom({ plugin: 'voz', key: 'nivel' } as const, 'resumen' as VozNivel)
 const vozElegida = atom({ plugin: 'voz', key: 'voz' } as const, 'daniela')
-const voces = atom({ plugin: 'voz', key: 'voces' } as const, [{ value: 'daniela', label: 'Daniela (Argentina)' }])
+const voces = atom({ plugin: 'voz', key: 'voces' } as const, [{ value: 'daniela', label: 'Argentina (W)' }])
 const microfono = atom({ plugin: 'voz', key: 'microfono' } as const, 'apagado' as VozMicrofono)
 // escuchando lleva el punto rojo de «grabando»: tiene que verse claro que el micrófono está abierto
 const ICONO_MICROFONO: Record<VozMicrofono, string> = { apagado: '🎙️', escuchando: '🎙️🔴', preparando: '⏳', error: '⚠️' }
@@ -71,10 +71,6 @@ const AVISOS: Record<string, string> = {
   elicitation_dialog: 'Claude te hace una pregunta.',
   agent_needs_input: 'Claude te necesita.',
 }
-
-/** Ancho de cada desplegable, en caracteres (rótulo incluido): sin esto, ocupan todo lo que sobra de la fila. */
-export const ANCHO_DETALLE = 18
-export const ANCHO_VOZ = 26
 
 const ICONO: Record<VozEstado, string> = { prendida: '🔊', apagada: '🔇', preparando: '⏳', error: '⚠️' }
 
@@ -151,7 +147,7 @@ async function sincronizarVoz($: $): Promise<void> {
   const quiero = await leerVoz($)
   if (servicio.vozEstado === 'error' && servicio.vozPedida === quiero && servicio.voz && servicio.voz !== quiero) {
     // no se pudo bajar: el desplegable vuelve a la que sigue hablando y /voz dice por qué
-    const nombreDe = async (id: string) => (await leerVoces($)).find(v => v.value === id)?.label ?? id
+    const nombreDe = async (id: string) => (await leerVoces($)).find(v => v.value === id)?.nombre ?? id
     await $.store.set('errorVoz', { nombre: await nombreDe(quiero), detalle: servicio.vozDetalle ?? '', sigue: await nombreDe(servicio.voz) })
     await guardarVoz($, servicio.voz)
     await update($, vozElegida, () => servicio.voz as string)
@@ -264,7 +260,7 @@ async function ponerEnMarcha($: $, sesion: Sesion, turno: Turno): Promise<void> 
     const guardado = await leerNivel($)
     await update($, nivel, () => guardado)
     const lista = await leerVoces($)
-    await update($, voces, () => lista)
+    await update($, voces, () => lista.map(({ value, label }) => ({ value, label })))
     const elegida = await leerVoz($)
     await update($, vozElegida, () => elegida)
     await refrescar($)
@@ -439,9 +435,9 @@ export const register: Register = on => {
         if (opcion.startsWith('voz')) {
           const lista = await leerVoces($)
           const pedida = lista.find(v => v.value === opcion.slice(3).trim())
-          if (!pedida) return { text: `Voces: ${lista.map(v => `${v.value} (${v.label})`).join(', ')}. Por ejemplo: /voz voz ${lista[0]?.value ?? 'daniela'}.` }
+          if (!pedida) return { text: `Voces: ${lista.map(v => `${v.value} (${v.nombre})`).join(', ')}. Por ejemplo: /voz voz ${lista[0]?.value ?? 'daniela'}.` }
           await elegirVoz($, pedida.value)
-          return { text: `Listo: habla ${pedida.label}. Si es la primera vez, se baja en un ratito y mientras tanto sigue la voz anterior.` }
+          return { text: `Listo: habla ${pedida.nombre}. Si es la primera vez, se baja en un ratito y mientras tanto sigue la voz anterior.` }
         }
         return { text: 'Opciones de /voz: resumen, medio, todo, voz <nombre>, escuchar, no-escuchar, silencio, activar, prender, apagar, sin-recuadro, con-recuadro (sin nada, dice el estado).' }
       }
@@ -466,7 +462,6 @@ export const register: Register = on => {
     const mic = await read($, microfono)
     return (
       <Box justifyContent="flex-end" gap={1}>
-        <Box key="ancho-detalle" width={ANCHO_DETALLE}>
         <Select
           key="detalle"
           label="Detalle"
@@ -476,8 +471,6 @@ export const register: Register = on => {
             if (NIVELES.includes(valor as VozNivel)) await elegirNivel($, valor as VozNivel)
           }}
         />
-        </Box>
-        <Box key="ancho-voz" width={ANCHO_VOZ}>
         <Select
           key="elegir-voz"
           label="Voz"
@@ -487,7 +480,6 @@ export const register: Register = on => {
             await elegirVoz($, valor)
           }}
         />
-        </Box>
         <Button
           key="voz"
           plain

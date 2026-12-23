@@ -2,7 +2,6 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { INSTRUCCION, INSTRUCCION_MEDIO, INSTRUCCION_TODO } from './instruccion'
-import { ANCHO_DETALLE, ANCHO_VOZ } from './voz'
 
 const DATOS = 'C:/datos'
 const AREA = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} }
@@ -11,8 +10,8 @@ const BOTON = { plugin: 'voz', component: 'AbovePrompt', props: AREA } as const
 const VOCES = {
   base: 'https://x',
   voces: {
-    daniela: { nombre: 'Daniela (Argentina)', ruta: 'a', modelo: 'a', archivos: {} },
-    claude: { nombre: 'Claude (México)', ruta: 'b', modelo: 'b', archivos: {} },
+    daniela: { nombre: 'Daniela (Argentina)', corto: 'Argentina (W)', ruta: 'a', modelo: 'a', archivos: {} },
+    claude: { nombre: 'Claude (México)', corto: 'México (M)', ruta: 'b', modelo: 'b', archivos: {} },
   },
 }
 
@@ -382,6 +381,9 @@ test('sin_arranque_el_panel_pone_todo_en_marcha', async ($, on) => {
   await m.reloj.settle()
   expect((await ui.find({ type: 'Select', key: 'detalle' }))?.props.value).toBe('todo')
   expect(pedidosMicrofono(m)).toContainEqual({ prendido: true, sesion: 's1' })
+  // la hoja se escribe en una tarea aparte del arranque: otra vuelta del reloj para que termine
+  await m.reloj.advance(5000)
+  await m.reloj.settle()
   expect(parchadas(m).length).toBe(2)
   await ui.unmount()
 })
@@ -525,7 +527,7 @@ test('desplegable_de_voz_cambia_y_avisa_al_servicio', async ($, on) => {
   const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
   const voz = async () => (await ui.find({ type: 'Select', key: 'elegir-voz' }))?.props
   expect((await voz())?.value).toBe('daniela')
-  expect(((await voz())?.options as { label: string }[]).map(o => o.label)).toEqual(['Daniela (Argentina)', 'Claude (México)'])
+  expect(((await voz())?.options as { label: string }[]).map(o => o.label)).toEqual(['Argentina (W)', 'México (M)'])
   await ui.select({ key: 'elegir-voz', value: 'claude' })
   expect((await voz())?.value).toBe('claude')
   expect(vozPedida(m)).toEqual(['claude'])
@@ -731,12 +733,16 @@ test('voz_que_no_se_pudo_bajar_vuelve_a_la_anterior_y_avisa', async ($, on) => {
   expect(m.pedidos.some(p => p.url.endsWith('/voz') && JSON.parse(p.body).voz === 'claude')).toBe(false)
 })
 
-test('desplegables_de_ancho_fijo', async ($, on) => {
-  mundo(on)
+
+test('la_regla_vieja_del_recuadro_se_reemplaza_por_la_nueva', async ($, on) => {
+  const hoja = `${EXT}/anthropic.claude-code-2.1.357-win32-x64/webview/index.css`
+  const hojas: Record<string, string> = { [hoja]: 'body{}\n/* voz-sin-recuadro */\nvieja{}\n/* fin voz-sin-recuadro */\n' }
+  const m = mundo(on, { hojas })
   await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
-  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
-  expect((await ui.find({ type: 'Box', key: 'ancho-detalle' }))?.props.width).toBe(ANCHO_DETALLE)
-  expect((await ui.find({ type: 'Box', key: 'ancho-voz' }))?.props.width).toBe(ANCHO_VOZ)
-  expect(await ui.find({ type: 'Select', key: 'detalle' })).toBeTruthy()
-  await ui.unmount()
+  await m.reloj.settle()
+  expect(hojas[hoja]).not.toContain('vieja{}')
+  expect(hojas[hoja]?.split('/* voz-sin-recuadro */').length).toBe(2)
+  // los desplegables miden lo que su opción más larga y el rótulo no se parte
+  expect(hojas[hoja]).toContain('select{flex:0 0 auto!important')
+  expect(hojas[hoja]).toContain('label{flex:0 0 auto!important;flex-wrap:nowrap!important')
 })

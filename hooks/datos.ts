@@ -112,14 +112,15 @@ export async function guardarVoz($: $, voz: string): Promise<void> {
   await $.store.set('voz', voz)
 }
 
-export type OpcionVoz = { value: string; label: string }
-const DANIELA: OpcionVoz = { value: 'daniela', label: 'Daniela (Argentina)' }
+/** Una voz: value es su id; label, el nombre corto del desplegable; nombre, el largo de los mensajes de /voz. */
+export type OpcionVoz = { value: string; label: string; nombre: string }
+const DANIELA: OpcionVoz = { value: 'daniela', label: 'Argentina (W)', nombre: 'Daniela (Argentina)' }
 
 /** Las voces para el desplegable, en el orden de servicio/voces.json. */
 export async function leerVoces($: $): Promise<OpcionVoz[]> {
   try {
-    const m = JSON.parse(String(await $.fs.read(`${$.plugin.root}/servicio/voces.json`))) as { voces: Record<string, { nombre: string }> }
-    const voces = Object.entries(m.voces).map(([value, v]) => ({ value, label: v.nombre }))
+    const m = JSON.parse(String(await $.fs.read(`${$.plugin.root}/servicio/voces.json`))) as { voces: Record<string, { nombre: string; corto?: string }> }
+    const voces = Object.entries(m.voces).map(([value, v]) => ({ value, label: v.corto ?? v.nombre, nombre: v.nombre }))
     return voces.length ? voces : [DANIELA]
   } catch {
     return [DANIELA]

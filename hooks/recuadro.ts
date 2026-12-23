@@ -15,6 +15,9 @@ const REGLA = [
   `[role="group"]${ETIQUETA}{border:none!important;background:transparent!important;margin-bottom:0!important}`,
   `${ETIQUETA}>[data-engine-mark]{display:none!important}`,
   `${ETIQUETA}>[data-engine-site]{padding:0!important;margin:0!important;background:transparent!important;overflow:visible!important}`,
+  // cada desplegable mide lo que su opción más larga, con el rótulo en el mismo renglón
+  `${ETIQUETA} label{flex:0 0 auto!important;flex-wrap:nowrap!important}`,
+  `${ETIQUETA} select{flex:0 0 auto!important;min-width:0!important;width:auto!important}`,
   FIN,
   '',
 ].join('\n')
@@ -68,10 +71,10 @@ export async function aplicarRecuadro($: $, si: boolean): Promise<number> {
   for (const hoja of await hojas($)) {
     const texto = await $.fs.read(hoja).catch(() => null)
     if (texto === null) continue
-    const tiene = texto.includes(INICIO)
-    if (si === tiene) continue
+    // con la regla de una versión anterior, se cambia por la de ahora
+    if (si ? texto.includes(REGLA) : !texto.includes(INICIO)) continue
     try {
-      await $.fs.write(hoja, si ? texto + REGLA : sinLaRegla(texto))
+      await $.fs.write(hoja, si ? sinLaRegla(texto) + REGLA : sinLaRegla(texto))
       cambiadas++
     } catch {
       // una hoja que no se puede escribir queda como estaba
