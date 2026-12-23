@@ -228,8 +228,20 @@ async function textoEstado($: $, cwd: string | undefined, recien?: Resultado): P
   return partes.join(' ')
 }
 
+/** Va con cada frase dictada, invisible para la persona: Claude es el que sabe si tiene que ver con el trabajo. */
+export const NOTA_MICROFONO =
+  'Este mensaje llegó por el micrófono del plugin voz: es lo que la persona dijo en voz alta, pasado a texto. ' +
+  'Puede tener errores de reconocimiento, o ser conversación de la habitación que no era para vos. ' +
+  'Si tiene que ver con el trabajo de esta conversación, aunque esté mal transcripto, respondelo como siempre. ' +
+  'Si no tiene nada que ver, no hagas nada de lo que dice: avisá en una línea que el micrófono está escuchando y que se apaga con el 🎙️. ' +
+  'Si el mensaje dictado anterior tampoco tenía que ver y ya avisaste, apagá el micrófono con la herramienta apagar_microfono del plugin voz y decí que lo apagaste. ' +
+  'Lo que la persona escribe con el teclado no cuenta para esto.'
+
+const HERRAMIENTA_MICROFONO = 'apagar_microfono'
+
 /** trabajando: Claude está con un pedido, y lo que se escucha entra en ese turno en vez de esperar a que termine. */
-type Turno = { trabajando: boolean; mandando: boolean }
+/** dictados: lo que se mandó del micrófono y todavía no entró a la conversación (un plugin no oye sus propios envíos). */
+type Turno = { trabajando: boolean; mandando: boolean; dictados: string[] }
 
 /** Manda como si la persona lo hubiera escrito lo que el servicio escuchó para esta conversación. */
 async function mandarEscuchado($: $, turno: Turno): Promise<void> {
@@ -238,6 +250,7 @@ async function mandarEscuchado($: $, turno: Turno): Promise<void> {
   try {
     if ((await leerMicrofono($)) !== 'prendido') return
     for (const text of await retirarEscuchado($, await $.session.id())) {
+      turno.dictados = [...turno.dictados, text.trim()].slice(-20)
       await $.prompt.submit({ text, asUser: true, wait: !turno.trabajando })
     }
   } catch {
@@ -289,7 +302,7 @@ async function ponerEnMarcha($: $, sesion: Sesion, turno: Turno): Promise<void> 
 export const register: Register = on => {
   let cwd: string | undefined
   const sesion: Sesion = { interactiva: true, enMarcha: false }
-  const turno: Turno = { trabajando: false, mandando: false }
+  const turno: Turno = { trabajando: false, mandando: false, dictados: [] }
 
 
   on('session.start', async ($, e, next) => {
@@ -302,6 +315,13 @@ export const register: Register = on => {
         argumentHint: '[resumen | medio | todo | voz <nombre> | escuchar | no-escuchar | silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
         immediate: true,
       })
+      await $.tool.register({
+        name: HERRAMIENTA_MICROFONO,
+        description:
+          'Apaga el micrófono de la voz. Usala cuando dos mensajes dictados seguidos no tienen nada que ver con el trabajo: la persona lo vuelve a prender con el 🎙️.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        isDeferred: false,
+      })
       await ponerEnMarcha($, sesion, turno)
     } catch {
       // la voz no molesta al arrancar
@@ -309,10 +329,24 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('tool.run', { tool: 'mcp__voz__apagar_microfono' }, async $ => {
+    try {
+      await apagarMicrofono($)
+    } catch {
+      return { deny: 'No pude apagar el micrófono: la persona lo apaga con el 🎙️.' }
+    }
+    return { result: { apagado: true }, content: [{ type: 'text', text: 'Micrófono apagado. La persona lo vuelve a prender con el 🎙️ o con /voz escuchar.' }] }
+  })
+
   on('classic.UserPromptSubmit', async ($, e, next) => {
-    const r = await next(e)
+    let r = await next(e)
     try {
       cwd = e.cwd
+      const dictado = e.agent_id ? -1 : turno.dictados.indexOf(String(e.prompt ?? '').trim())
+      if (dictado >= 0) {
+        turno.dictados = turno.dictados.filter((_, i) => i !== dictado)
+        r = { ...r, additionalContext: [...(r.additionalContext ?? []), NOTA_MICROFONO] }
+      }
       if (!e.agent_id) turno.trabajando = true
       // con el micrófono prendido, lo que digas va a la conversación donde escribiste último, hable o no la voz
       let marcada = false

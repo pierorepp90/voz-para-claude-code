@@ -194,7 +194,11 @@ def _armar_microfono(locutor: Locutor, reproductor: Reproductor) -> Microfono:
     def crear():
         from .oido_real import crear_oido
 
-        return crear_oido(carpeta_modelos("oido"), locutor)
+        from .eco import Eco
+
+        registro = os.environ.get("VOZ_REGISTRO")
+        eco = Eco(Path(registro).parent / "eco.json" if registro else None)
+        return crear_oido(carpeta_modelos("oido"), locutor, eco)
 
     def abrir(recibir):
         from .oido_real import abrir_microfono

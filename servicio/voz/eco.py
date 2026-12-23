@@ -5,11 +5,19 @@ al parlante o se grabó en el micrófono, y se comparan sobre una misma línea d
 retraso de hasta 600 ms y lo que entra está bien por encima del ruido de fondo, hay eco: son parlantes.
 
 Lo seguro gana: una sola medida con eco alcanza para «parlantes» (el micrófono no escucha mientras la voz
-habla); para «auriculares» hacen falta tres medidas limpias seguidas.
+habla); para «auriculares» hacen falta tres medidas limpias seguidas. Lo aprendido se guarda en un archivo y vale
+para el próximo arranque: si cambiaron los auriculares por parlantes, la primera medida con eco lo corrige.
 """
 from __future__ import annotations
 
+import json
+import logging
+from pathlib import Path
+
 import numpy as np
+
+log = logging.getLogger("voz")
+MODOS_GUARDABLES = ("auriculares", "parlantes")
 
 CUADRO_S = 0.02
 RETRASO_MIN_S = -0.1
@@ -83,9 +91,27 @@ def se_oye(salida: np.ndarray, entrada: np.ndarray, ambiente: float) -> bool:
 class Eco:
     """El modo de escucha: «desconocido» hasta saberlo (se trata como parlantes), «auriculares» o «parlantes»."""
 
-    def __init__(self):
+    def __init__(self, ruta: Path | None = None):
+        self._ruta = ruta
         self.modo = "desconocido"
         self._limpias = 0
+        if ruta is not None:
+            try:
+                guardado = json.loads(Path(ruta).read_text(encoding="utf-8")).get("modo")
+            except (OSError, ValueError, AttributeError):
+                guardado = None
+            if guardado in MODOS_GUARDABLES:
+                self.modo = guardado
+
+    def _cambiar(self, modo: str) -> None:
+        if modo == self.modo:
+            return
+        self.modo = modo
+        if self._ruta is not None:
+            try:
+                Path(self._ruta).write_text(json.dumps({"modo": modo}), encoding="utf-8")
+            except OSError as error:
+                log.warning("no pude guardar el modo del micrófono: %s", error)
 
     def registrar(self, salida: np.ndarray, entrada: np.ndarray, ambiente: float) -> None:
         if len(salida) * CUADRO_S < MEDIDA_MIN_S:
@@ -95,8 +121,8 @@ class Eco:
             return
         self._limpias += 1
         if self._limpias >= LIMPIAS_PARA_AURICULARES:
-            self.modo = "auriculares"
+            self._cambiar("auriculares")
 
     def se_oyo(self) -> None:
-        self.modo = "parlantes"
+        self._cambiar("parlantes")
         self._limpias = 0

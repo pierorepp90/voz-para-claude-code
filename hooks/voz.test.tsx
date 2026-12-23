@@ -46,6 +46,7 @@ function mundo(
   const carpetas: (string | undefined)[] = []
   const entornos: (Record<string, string> | undefined)[] = []
   const enviados: Record<string, unknown>[] = []
+  const herramientas: string[] = []
   on('session.id', () => ({ value: 's1' }))
   on('prompt.submit', (_, e) => {
     // el kit no les muestra a los hooks de abajo el wait del llamado: se mira sólo el texto y que vaya como de la persona
@@ -59,6 +60,10 @@ function mundo(
   on('session.machine', () => ({ value: { sysname: 'Windows_NT', release: '10', machine: 'x86_64', packageManagers: [], runtimes: [] } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'voz' } }))
+  on('tool.register', (_, e) => {
+    herramientas.push(e.name)
+    return { value: { tool: `mcp__voz__${e.name}` } } as any
+  })
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: DATOS } }))
   on('http.fetch', async (_, e) => {
     const headers = { ...((e.init?.headers ?? {}) as Record<string, string>) }
@@ -106,7 +111,7 @@ function mundo(
   })
   const lanzados = (que: 'servicio' | 'preparar') =>
     programas.filter(a => a.some(x => x.endsWith('lanzar.py')) && a.includes('--preparar') === (que === 'preparar'))
-  return { enviados, entornos, pedidos, programas, carpetas, escritos, reloj, lanzados, dichos: () => pedidos.filter(p => p.url.endsWith('/decir')).map(p => JSON.parse(p.body).texto) }
+  return { herramientas, enviados, entornos, pedidos, programas, carpetas, escritos, reloj, lanzados, dichos: () => pedidos.filter(p => p.url.endsWith('/decir')).map(p => JSON.parse(p.body).texto) }
 }
 
 async function comando($: any, args: string, cwd = 'C:/Proyectos/a b') {
@@ -745,4 +750,39 @@ test('la_regla_vieja_del_recuadro_se_reemplaza_por_la_nueva', async ($, on) => {
   // los desplegables miden lo que su opción más larga y el rótulo no se parte
   expect(hojas[hoja]).toContain('select{flex:0 0 auto!important')
   expect(hojas[hoja]).toContain('label{flex:0 0 auto!important;flex-wrap:nowrap!important')
+})
+
+
+test('lo_dictado_lleva_una_nota_para_claude', async ($, on) => {
+  // Claude decide si lo dictado tiene que ver con el trabajo: tiene que saber qué vino del micrófono
+  const m = mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' }, escuchados: ['corré las pruebas'] })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.advance(1000)
+  await m.reloj.settle()
+  expect(m.enviados).toEqual([{ text: 'corré las pruebas', asUser: true }])
+  const r = await $.classic.UserPromptSubmit({ prompt: 'corré las pruebas', cwd: 'C:/p' })
+  const nota = (r.additionalContext ?? []).find(t => t.includes('apagar_microfono'))
+  expect(nota).toContain('micrófono')
+  // una sola vez: si la persona después escribe lo mismo con el teclado, ya no es dictado
+  const otra = await $.classic.UserPromptSubmit({ prompt: 'corré las pruebas', cwd: 'C:/p' })
+  expect((otra.additionalContext ?? []).some(t => t.includes('apagar_microfono'))).toBe(false)
+})
+
+test('lo_escrito_no_lleva_la_nota', async ($, on) => {
+  mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const r = await $.classic.UserPromptSubmit({ prompt: 'arreglá la prueba', cwd: 'C:/p' })
+  expect((r.additionalContext ?? []).some(t => t.includes('apagar_microfono'))).toBe(false)
+})
+
+test('claude_puede_apagar_el_microfono', async ($, on) => {
+  const m = mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' } })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  expect(m.herramientas).toEqual(['apagar_microfono'])
+  const r: any = await $.tool.run({ tool: 'mcp__voz__apagar_microfono', input: {} })
+  expect(JSON.stringify(r)).toContain('🎙️')
+  const pedido = m.pedidos.filter(p => p.url.endsWith('/microfono')).pop()
+  expect(JSON.parse(pedido!.body).prendido).toBe(false)
 })

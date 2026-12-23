@@ -77,3 +77,26 @@ def test_eco_no_decide_con_menos_de_un_segundo():
     corta = voz_sintetica(0.5)
     eco.registrar(envolvente(corta, F), envolvente(corta, F), ambiente=0.005)
     assert eco.modo == "desconocido"
+
+
+def test_eco_recuerda_los_auriculares_entre_arranques(tmp_path):
+    # cada arranque del servicio empezaba en «desconocido»: hablar encima no cortaba la voz hasta medir tres veces
+    ruta = tmp_path / "eco.json"
+    salida = voz_sintetica()
+    limpia = (envolvente(salida, F), envolvente(np.zeros_like(salida) + 0.001, F))
+    eco = Eco(ruta)
+    for _ in range(3):
+        eco.registrar(*limpia, ambiente=0.005)
+    assert Eco(ruta).modo == "auriculares"
+    otro = Eco(ruta)
+    otro.se_oyo()  # pasó a los parlantes: lo seguro también se recuerda
+    assert Eco(ruta).modo == "parlantes"
+
+
+def test_eco_sin_archivo_o_roto_arranca_desconocido(tmp_path):
+    assert Eco().modo == "desconocido"
+    assert Eco(tmp_path / "no-esta.json").modo == "desconocido"
+    (tmp_path / "roto.json").write_text("{no", encoding="utf-8")
+    assert Eco(tmp_path / "roto.json").modo == "desconocido"
+    (tmp_path / "raro.json").write_text('{"modo": "cualquiera"}', encoding="utf-8")
+    assert Eco(tmp_path / "raro.json").modo == "desconocido"
