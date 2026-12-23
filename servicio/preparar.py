@@ -8,7 +8,7 @@ estado en <datos>/preparacion.json:
      "paquetes": <carpeta de librerías>, "python": <python que las usa>, "version": <versión del plugin>,
      "latido": <segundos epoch; mientras corre se renueva cada 15 s>}
 Las librerías van en paquetes-<huella>: una actualización no pisa las que usa un servicio todavía andando.
-La voz se baja de Hugging Face con huella fijada (daniela.json), retomando lo ya bajado; un archivo a medias
+La voz (Daniela, la de siempre) se baja de Hugging Face con huella fijada (voces.json), retomando lo ya bajado; un archivo a medias
 nunca queda con su nombre final.
 """
 from __future__ import annotations
@@ -62,8 +62,11 @@ def _leer_estado(datos: Path) -> dict:
 
 
 def _manifiesto_voz() -> dict:
-    ruta = Path(os.environ.get("VOZ_DANIELA") or AQUI / "daniela.json")
-    return json.loads(ruta.read_text(encoding="utf-8"))
+    """Daniela, de voces.json: la que se prepara siempre; las demás se bajan al elegirlas."""
+    ruta = Path(os.environ.get("VOZ_VOCES") or AQUI / "voces.json")
+    manifiesto = json.loads(ruta.read_text(encoding="utf-8"))
+    daniela = manifiesto["voces"]["daniela"]
+    return {"base": f"{manifiesto['base']}/{daniela['ruta']}", "archivos": daniela["archivos"]}
 
 
 def _version_plugin(raiz: Path) -> str:

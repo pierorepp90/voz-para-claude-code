@@ -101,3 +101,27 @@ export async function leerNivel($: $): Promise<VozNivel> {
 export async function guardarNivel($: $, nivel: VozNivel): Promise<void> {
   await $.store.set('nivel', nivel)
 }
+
+/** La voz elegida (un id de servicio/voces.json). Vale para todos los proyectos. */
+export async function leerVoz($: $): Promise<string> {
+  const v = await $.store.get('voz')
+  return typeof v === 'string' && v ? v : 'daniela'
+}
+
+export async function guardarVoz($: $, voz: string): Promise<void> {
+  await $.store.set('voz', voz)
+}
+
+export type OpcionVoz = { value: string; label: string }
+const DANIELA: OpcionVoz = { value: 'daniela', label: 'Daniela (Argentina)' }
+
+/** Las voces para el desplegable, en el orden de servicio/voces.json. */
+export async function leerVoces($: $): Promise<OpcionVoz[]> {
+  try {
+    const m = JSON.parse(String(await $.fs.read(`${$.plugin.root}/servicio/voces.json`))) as { voces: Record<string, { nombre: string }> }
+    const voces = Object.entries(m.voces).map(([value, v]) => ({ value, label: v.nombre }))
+    return voces.length ? voces : [DANIELA]
+  } catch {
+    return [DANIELA]
+  }
+}

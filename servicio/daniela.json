@@ -1,9 +1,0 @@
-{
-  "voz": "es_AR-daniela-high",
-  "base": "https://huggingface.co/rhasspy/piper-voices/resolve/97f2183611472245675bc257b5849a85ad0e853e/es/es_AR/daniela/high",
-  "archivos": {
-    "es_AR-daniela-high.onnx": "7ceb1fc0dab349418c5b54a639ae9ee595212d7c9ea422220d8419163d5cc985",
-    "es_AR-daniela-high.onnx.json": "aedbf69647e1d754c62ecf8e0366ca5f16af3e768e3c6b5329af6eb6bde3852b",
-    "MODEL_CARD": "39fda44bb85009b0bd7aabb455b113e50abf1f2a2013f3264c482691105e4e3b"
-  }
-}

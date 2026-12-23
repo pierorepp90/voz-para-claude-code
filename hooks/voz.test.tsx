@@ -7,6 +7,14 @@ const DATOS = 'C:/datos'
 const AREA = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} }
 const BOTON = { plugin: 'voz', component: 'AbovePrompt', props: AREA } as const
 
+const VOCES = {
+  base: 'https://x',
+  voces: {
+    daniela: { nombre: 'Daniela (Argentina)', ruta: 'a', modelo: 'a', archivos: {} },
+    claude: { nombre: 'Claude (México)', ruta: 'b', modelo: 'b', archivos: {} },
+  },
+}
+
 type Pedido = { url: string; method: string; body: string }
 
 /** El servicio de voz, el disco y los programas, como los ve el plugin. */
@@ -21,11 +29,13 @@ function mundo(
     uvRoto = false,
     store = {} as Record<string, unknown>,
     hojas = {} as Record<string, string>,
+    estadoExtra = {} as Record<string, unknown>,
   } = {},
 ) {
   const pedidos: Pedido[] = []
   const programas: string[][] = []
   const carpetas: (string | undefined)[] = []
+  const entornos: (Record<string, string> | undefined)[] = []
   const escritos: { path: string; text: string }[] = []
   mock.store(on, store)
   mock.env(on, { USERPROFILE: 'C:/Users/ana', HOME: '/Users/ana' })
@@ -37,7 +47,7 @@ function mundo(
   on('http.fetch', (_, e) => {
     pedidos.push({ url: e.url, method: e.init?.method ?? 'GET', body: String(e.init?.body ?? '') })
     if (!prendido) throw new Error('ECONNREFUSED')
-    const text = e.url.endsWith('/estado') ? JSON.stringify({ ok: true, motor: 'piper', teclas }) : '{"ok":true}'
+    const text = e.url.endsWith('/estado') ? JSON.stringify({ ok: true, motor: 'piper', teclas, ...estadoExtra }) : '{"ok":true}'
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
   on('fs.list', (_, e) => {
@@ -52,6 +62,7 @@ function mundo(
     if (hoja in hojas) return { value: hojas[hoja] ?? '' }
     if (e.path.endsWith('preparacion.json'))
       return { value: JSON.stringify({ paso: preparacion, detalle: 'bajando la voz', version: '0.1.0', python: 'C:/py/python.exe', latido: 0, ...prep }) }
+    if (e.path.replace(/\\/g, '/').endsWith('servicio/voces.json')) return { value: JSON.stringify(VOCES) }
     if (e.path.endsWith('plugin.json')) return { value: JSON.stringify({ name: 'voz', version }) }
     throw new Error('ENOENT')
   })
@@ -64,6 +75,7 @@ function mundo(
   on('process.run', (_, e) => {
     programas.push([...e.argv])
     carpetas.push(e.init?.cwd)
+    entornos.push(e.init?.env)
     const stdout = e.argv.includes('find') ? 'C:/py/python.exe' : ''
     const cero = e.argv[0] ?? ''
     const roto = uvRoto && (cero.includes('uv') || cero === 'powershell' || cero === 'sh')
@@ -71,7 +83,7 @@ function mundo(
   })
   const lanzados = (que: 'servicio' | 'preparar') =>
     programas.filter(a => a.some(x => x.endsWith('lanzar.py')) && a.includes('--preparar') === (que === 'preparar'))
-  return { pedidos, programas, carpetas, escritos, reloj, lanzados, dichos: () => pedidos.filter(p => p.url.endsWith('/decir')).map(p => JSON.parse(p.body).texto) }
+  return { entornos, pedidos, programas, carpetas, escritos, reloj, lanzados, dichos: () => pedidos.filter(p => p.url.endsWith('/decir')).map(p => JSON.parse(p.body).texto) }
 }
 
 async function comando($: any, args: string, cwd = 'C:/Proyectos/a b') {
@@ -441,4 +453,51 @@ test('comando_de_nivel', async ($, on) => {
   on('classic.UserPromptSubmit', () => ({}))
   expect(await comando($, 'medio')).toContain('medio')
   expect((await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })).additionalContext).toEqual([INSTRUCCION_MEDIO])
+})
+
+const vozPedida = (m: { pedidos: Pedido[] }) => m.pedidos.filter(p => p.url.endsWith('/voz')).map(p => JSON.parse(p.body).voz)
+
+test('desplegable_de_voz_cambia_y_avisa_al_servicio', async ($, on) => {
+  const m = mundo(on)
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  const voz = async () => (await ui.find({ type: 'Select', key: 'elegir-voz' }))?.props
+  expect((await voz())?.value).toBe('daniela')
+  expect(((await voz())?.options as { label: string }[]).map(o => o.label)).toEqual(['Daniela (Argentina)', 'Claude (México)'])
+  await ui.select({ key: 'elegir-voz', value: 'claude' })
+  expect((await voz())?.value).toBe('claude')
+  expect(vozPedida(m)).toEqual(['claude'])
+  await ui.unmount()
+})
+
+test('refrescar_repite_la_voz_si_el_servicio_no_la_tiene', async ($, on) => {
+  const m = mundo(on, { store: { voz: 'claude' }, estadoExtra: { voz: 'daniela', voz_pedida: 'daniela', voz_estado: 'lista' } })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.advance(5000)
+  await m.reloj.settle()
+  expect(vozPedida(m)).toContain('claude')
+})
+
+test('bajando_la_voz_muestra_reloj', async ($, on) => {
+  mundo(on, { estadoExtra: { voz: 'daniela', voz_pedida: 'claude', voz_estado: 'bajando' }, store: { voz: 'claude' } })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  expect((await ui.find({ type: 'Button', key: 'voz' }))?.props.label).toBe('⏳')
+  await ui.unmount()
+})
+
+test('comando_voz_elige_la_voz', async ($, on) => {
+  const m = mundo(on)
+  expect(await comando($, 'voz claude')).toContain('Claude (México)')
+  expect(vozPedida(m)).toEqual(['claude'])
+  expect(await comando($, 'voz otra')).toContain('Daniela (Argentina)')
+})
+
+test('lanzar_pasa_la_voz_elegida', async ($, on) => {
+  const m = mundo(on, { prendido: false, store: { voz: 'claude' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })
+  await m.reloj.settle()
+  const i = m.programas.findIndex(a => a.some(x => x.endsWith('lanzar.py')) && !a.includes('--preparar'))
+  expect(m.entornos[i]?.VOZ_ELEGIDA).toBe('claude')
 })

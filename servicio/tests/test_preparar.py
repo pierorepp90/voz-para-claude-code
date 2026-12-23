@@ -15,23 +15,26 @@ AQUI = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def voces(tmp_path, monkeypatch):
-    """Un servidor local con los tres archivos de la voz (contenido falso) y daniela.json apuntando a él."""
-    carpeta = tmp_path / "hf"
-    carpeta.mkdir()
+    """Un servidor local con los tres archivos de Daniela (contenido falso) y voces.json apuntando a él."""
+    raiz_hf = tmp_path / "hf"
+    carpeta = raiz_hf / "es_AR" / "daniela" / "high"
+    carpeta.mkdir(parents=True)
     contenido = {"es_AR-daniela-high.onnx": b"onnx", "es_AR-daniela-high.onnx.json": b"{}", "MODEL_CARD": b"card"}
     for nombre, datos in contenido.items():
         (carpeta / nombre).write_bytes(datos)
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Silencioso, directory=str(carpeta)))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Silencioso, directory=str(raiz_hf)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    manifiesto = {
-        "voz": "es_AR-daniela-high",
-        "base": f"http://127.0.0.1:{srv.server_address[1]}",
+    daniela = {
+        "nombre": "Daniela",
+        "ruta": "es_AR/daniela/high",
+        "modelo": "es_AR-daniela-high",
         "archivos": {n: hashlib.sha256(d).hexdigest() for n, d in contenido.items()},
     }
-    ruta = tmp_path / "daniela.json"
+    manifiesto = {"base": f"http://127.0.0.1:{srv.server_address[1]}", "voces": {"daniela": daniela}}
+    ruta = tmp_path / "voces.json"
     ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
-    monkeypatch.setenv("VOZ_DANIELA", str(ruta))
-    yield carpeta, manifiesto
+    monkeypatch.setenv("VOZ_VOCES", str(ruta))
+    yield carpeta, daniela
     srv.shutdown()
     srv.server_close()
 

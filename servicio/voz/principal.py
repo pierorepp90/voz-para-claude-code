@@ -12,8 +12,10 @@ from pathlib import Path
 from .cola import Cola
 from .locutor import Locutor
 from .motores import crear_motor
+from .motores.base import carpeta_modelos
 from .reproductor import Reproductor
 from .servidor import crear_servidor
+from .voces import CambioDeVoz, Voces, leer_manifiesto
 
 CARPETA_VOZ = Path(__file__).resolve().parents[1]  # servicio/: config.toml por defecto; en el plugin mandan las VOZ_*
 log = logging.getLogger("voz")
@@ -69,6 +71,8 @@ def main() -> int:
             guardar_detalle=lambda texto, sesion=None: locutor.guardar_detalle(texto, sesion),
             marcar_activa=lambda sesion: locutor.marcar_activa(sesion),
             teclas=lambda: teclas_ok["valor"],
+            elegir_voz=lambda voz: cambio.pedir(voz),
+            estado_extra=lambda: cambio.estado(),
         )
     except OSError as e:
         log.error("el puerto %s está ocupado (¿la voz ya está prendida?): %s", puerto, e)
@@ -78,9 +82,16 @@ def main() -> int:
         apagando.set()
         threading.Thread(target=servidor.shutdown, daemon=True).start()
 
-    log.info("cargando motor %s %s", config["motor"], config.get("opciones", {}))
+    # la voz elegida en el plugin (VOZ_ELEGIDA) si ya está bajada; si no, Daniela, y la elegida se baja por detrás
+    voces = Voces(carpeta_modelos("piper"), leer_manifiesto())
+    elegida = os.environ.get("VOZ_ELEGIDA") or "daniela"
+    if not voces.existe(elegida):
+        elegida = "daniela"
+    inicial = elegida if not voces.faltan(elegida) else "daniela"
+    opciones = voces.opciones(inicial) if config["motor"] == "piper" else config.get("opciones", {})
+    log.info("cargando motor %s %s", config["motor"], opciones)
     try:
-        motor = crear_motor(config["motor"], config.get("opciones", {}))
+        motor = crear_motor(config["motor"], opciones)
         motor.sintetizar("Hola.")  # calienta el modelo
     except Exception:
         log.exception("no se pudo cargar el motor")
@@ -102,6 +113,9 @@ def main() -> int:
                 log.exception("error al reproducir")
 
     threading.Thread(target=trabajar, daemon=True).start()
+    cambio = CambioDeVoz(voces, locutor, lambda o: crear_motor(config["motor"], o), actual=inicial)
+    if elegida != inicial:
+        cambio.pedir(elegida)
 
     try:
         from pynput import keyboard

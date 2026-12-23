@@ -12,9 +12,12 @@ import {
   activar,
   estaSilenciado,
   guardarNivel,
+  guardarVoz,
   guardarPreferencia,
   importarSilenciados,
   leerNivel,
+  leerVoces,
+  leerVoz,
   leerPreferencia,
   leerPreparacion,
   nombre,
@@ -29,6 +32,7 @@ import {
   decir,
   estadoServicio,
   marcarActiva,
+  pedirVoz,
   noArranca,
   type Resultado,
 } from './servicio'
@@ -38,6 +42,8 @@ type $ = EngineInterface
 
 const estado = atom({ plugin: 'voz', key: 'estado' } as const, 'prendida' as VozEstado)
 const nivel = atom({ plugin: 'voz', key: 'nivel' } as const, 'resumen' as VozNivel)
+const vozElegida = atom({ plugin: 'voz', key: 'voz' } as const, 'daniela')
+const voces = atom({ plugin: 'voz', key: 'voces' } as const, [{ value: 'daniela', label: 'Daniela (Argentina)' }])
 
 const NIVELES: VozNivel[] = ['resumen', 'medio', 'todo']
 const NOMBRE_NIVEL: Record<VozNivel, string> = { resumen: 'Resumen', medio: 'Medio', todo: 'Todo' }
@@ -79,7 +85,8 @@ const SIN_TECLAS =
 /** Lo que muestra el botón: la preferencia; el reloj mientras se prepara; ⚠️ si no se pudo preparar o no arranca. */
 async function calcularEstado($: $): Promise<VozEstado> {
   if ((await leerPreferencia($)) === 'apagada') return 'apagada'
-  if (await estadoServicio($)) return 'prendida'
+  const servicio = await estadoServicio($)
+  if (servicio) return servicio.vozEstado === 'bajando' ? 'preparando' : 'prendida'
   const prep = await leerPreparacion($)
   if (prep?.paso === 'error' || (await noArranca($))) return 'error'
   if (prep?.paso !== 'lista') return 'preparando'
@@ -91,11 +98,28 @@ async function refrescar($: $): Promise<void> {
     const antes = await read($, estado)
     const ahora = await calcularEstado($)
     if (ahora !== antes) await update($, estado, () => ahora)
+    await sincronizarVoz($)
     // terminó la preparación: lanzarla ya, para que el próximo pedido la encuentre andando
     if (antes === 'preparando' && ahora === 'prendida') await asegurarServicio($)
   } catch {
     // el botón queda como estaba
   }
+}
+
+/** Si el servicio no tiene pedida la voz elegida (recién arrancado, o se cayó), se la vuelve a pedir. */
+async function sincronizarVoz($: $): Promise<void> {
+  if ((await leerPreferencia($)) === 'apagada') return
+  const servicio = await estadoServicio($)
+  if (!servicio || servicio.vozPedida === undefined || servicio.vozEstado === 'bajando') return
+  const quiero = await leerVoz($)
+  if (servicio.vozPedida !== quiero) await pedirVoz($, quiero)
+}
+
+async function elegirVoz($: $, voz: string): Promise<void> {
+  await guardarVoz($, voz)
+  await update($, vozElegida, () => voz)
+  await pedirVoz($, voz)
+  await refrescar($)
 }
 
 async function prender($: $): Promise<Resultado> {
@@ -142,13 +166,17 @@ export const register: Register = on => {
       await $.command.register({
         name: 'voz',
         description: 'Voz de Claude: cuánto lee (resumen, medio, todo), silencio, activar, prender, apagar o el estado',
-        argumentHint: '[resumen | medio | todo | silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
+        argumentHint: '[resumen | medio | todo | voz <nombre> | silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
         immediate: true,
       })
       if (!interactiva) return next(e)
       await importarSilenciados($)
       const guardado = await leerNivel($)
       await update($, nivel, () => guardado)
+      const lista = await leerVoces($)
+      await update($, voces, () => lista)
+      const elegida = await leerVoz($)
+      await update($, vozElegida, () => elegida)
       await refrescar($)
       $.clock.every(5000, () => {
         refrescar($).catch(() => {})
@@ -267,8 +295,16 @@ export const register: Register = on => {
       case '':
       case 'estado':
         return { text: await textoEstado($, aqui) }
-      default:
-        return { text: 'Opciones de /voz: resumen, medio, todo, silencio, activar, prender, apagar, sin-recuadro, con-recuadro (sin nada, dice el estado).' }
+      default: {
+        if (opcion.startsWith('voz')) {
+          const lista = await leerVoces($)
+          const pedida = lista.find(v => v.value === opcion.slice(3).trim())
+          if (!pedida) return { text: `Voces: ${lista.map(v => `${v.value} (${v.label})`).join(', ')}. Por ejemplo: /voz voz ${lista[0]?.value ?? 'daniela'}.` }
+          await elegirVoz($, pedida.value)
+          return { text: `Listo: habla ${pedida.label}. Si es la primera vez, se baja en un ratito y mientras tanto sigue la voz anterior.` }
+        }
+        return { text: 'Opciones de /voz: resumen, medio, todo, voz <nombre>, silencio, activar, prender, apagar, sin-recuadro, con-recuadro (sin nada, dice el estado).' }
+      }
     }
   })
 
@@ -277,6 +313,8 @@ export const register: Register = on => {
     const { Box, Button, Select } = $.ui.resolve(e)
     const actual = await read($, estado)
     const elegido = await read($, nivel)
+    const voz = await read($, vozElegida)
+    const opcionesVoz = await read($, voces)
     return (
       <Box justifyContent="flex-end" gap={1}>
         <Select
@@ -286,6 +324,15 @@ export const register: Register = on => {
           options={NIVELES.map(n => ({ value: n, label: NOMBRE_NIVEL[n] }))}
           onSelect={async valor => {
             if (NIVELES.includes(valor as VozNivel)) await elegirNivel($, valor as VozNivel)
+          }}
+        />
+        <Select
+          key="elegir-voz"
+          label="Voz"
+          value={voz}
+          options={opcionesVoz}
+          onSelect={async valor => {
+            await elegirVoz($, valor)
           }}
         />
         <Button

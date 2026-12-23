@@ -1,0 +1,77 @@
+{
+  "base": "https://huggingface.co/rhasspy/piper-voices/resolve/97f2183611472245675bc257b5849a85ad0e853e/es",
+  "voces": {
+    "daniela": {
+      "nombre": "Daniela (Argentina)",
+      "ruta": "es_AR/daniela/high",
+      "modelo": "es_AR-daniela-high",
+      "archivos": {
+        "es_AR-daniela-high.onnx": "7ceb1fc0dab349418c5b54a639ae9ee595212d7c9ea422220d8419163d5cc985",
+        "es_AR-daniela-high.onnx.json": "aedbf69647e1d754c62ecf8e0366ca5f16af3e768e3c6b5329af6eb6bde3852b",
+        "MODEL_CARD": "39fda44bb85009b0bd7aabb455b113e50abf1f2a2013f3264c482691105e4e3b"
+      }
+    },
+    "claude": {
+      "nombre": "Claude (México)",
+      "ruta": "es_MX/claude/high",
+      "modelo": "es_MX-claude-high",
+      "archivos": {
+        "es_MX-claude-high.onnx": "3ef40a71ea63852cd8ab7e6fa7d2ecdcfa67a0b47c9c48e3f10e02ee02083ea0",
+        "es_MX-claude-high.onnx.json": "1afc81f703c0e4cb3b4d7c0dca096b8b54a98806807f0170cf5eb5557723c12d",
+        "MODEL_CARD": "f03da57c1e945f6d709b01e7699d26018e145570139de52ac7569aaa8962a174"
+      }
+    },
+    "ald": {
+      "nombre": "Ald (México)",
+      "ruta": "es_MX/ald/medium",
+      "modelo": "es_MX-ald-medium",
+      "archivos": {
+        "es_MX-ald-medium.onnx": "6ca4b9bc22b3fa19792c212822186fa0f34cb73c1bdced6be83e4038aa946e10",
+        "es_MX-ald-medium.onnx.json": "94bd0137c7736b2b13ec5c04943e4a0a121b2793ad4bf20c64d625365839edc9",
+        "MODEL_CARD": "89135c9d70f0b127f1c58e8a227c76b944ca7f3e49cb71f7efcf09b6fdb09d71"
+      }
+    },
+    "davefx": {
+      "nombre": "Davefx (España)",
+      "ruta": "es_ES/davefx/medium",
+      "modelo": "es_ES-davefx-medium",
+      "archivos": {
+        "es_ES-davefx-medium.onnx": "d2c9224e122321aac3c33343957fff4d0f465226cb74c66b0f520ca3f8c0dd07",
+        "es_ES-davefx-medium.onnx.json": "7d82d069eccca0f87963bd23c33166fe1ef6d24a6b231543931bfe692397f256",
+        "MODEL_CARD": "2d55d0d84100cde9d9ed88866c2625c89d333a45507d88aa8bae40f6de94c134"
+      }
+    },
+    "carlfm": {
+      "nombre": "Carlfm (España)",
+      "ruta": "es_ES/carlfm/medium",
+      "modelo": "es_ES-carlfm-medium",
+      "archivos": {
+        "es_ES-carlfm-medium.onnx": "3daa45b7a637b68b2e36b4b195febd35ae5abc44388331a0af9bc4c377bb9c66",
+        "es_ES-carlfm-medium.onnx.json": "34db96ea78ea8e9fa087e399bb5900a716bfaa43c7ec084fe6bf85368ea7bcbc",
+        "MODEL_CARD": "23649a49fa513eae213930d6c9643ed4ee323eb9914a9d913b3bccc0a7723f89"
+      }
+    },
+    "sharvard-mujer": {
+      "nombre": "Sharvard mujer (España)",
+      "ruta": "es_ES/sharvard/medium",
+      "modelo": "es_ES-sharvard-medium",
+      "archivos": {
+        "es_ES-sharvard-medium.onnx": "234dc4cf0fdb53ccb76b9b2c4d7ef1330364762674c1b78c1b62d8608c528a54",
+        "es_ES-sharvard-medium.onnx.json": "c3d92a576c2fb5ac5120c9feeb6dd09e6577a564e20c75b91981ee1ceb441a90",
+        "MODEL_CARD": "05d80690fb21967f301e69a86c61b3c2320002f941a0d7f9423c805ae653b59f"
+      },
+      "hablante": 1
+    },
+    "sharvard-hombre": {
+      "nombre": "Sharvard hombre (España)",
+      "ruta": "es_ES/sharvard/medium",
+      "modelo": "es_ES-sharvard-medium",
+      "archivos": {
+        "es_ES-sharvard-medium.onnx": "234dc4cf0fdb53ccb76b9b2c4d7ef1330364762674c1b78c1b62d8608c528a54",
+        "es_ES-sharvard-medium.onnx.json": "c3d92a576c2fb5ac5120c9feeb6dd09e6577a564e20c75b91981ee1ceb441a90",
+        "MODEL_CARD": "05d80690fb21967f301e69a86c61b3c2320002f941a0d7f9423c805ae653b59f"
+      },
+      "hablante": 0
+    }
+  }
+}

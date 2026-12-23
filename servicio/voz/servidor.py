@@ -37,6 +37,8 @@ def crear_servidor(
     guardar_detalle: Callable[..., None] = lambda texto, sesion=None: None,
     marcar_activa: Callable[[str], None] = lambda sesion: None,
     teclas: Callable[[], bool] = lambda: True,
+    elegir_voz: Callable[[str], bool] = lambda voz: False,
+    estado_extra: Callable[[], dict] = dict,
 ) -> ThreadingHTTPServer:
     class Manejador(BaseHTTPRequestHandler):
         def log_message(self, *args):  # sin ruido en consola
@@ -76,7 +78,7 @@ def crear_servidor(
             if self._rechazado(es_post=False):
                 return
             if self.path == "/estado":
-                return self._responder(200, {"ok": True, "motor": motor_nombre, "teclas": bool(teclas())})
+                return self._responder(200, {"ok": True, "motor": motor_nombre, "teclas": bool(teclas()), **estado_extra()})
             self._responder(404)
 
         def do_POST(self):
@@ -100,6 +102,11 @@ def crear_servidor(
                     return self._responder(400)
                 marcar_activa(sesion)
                 return self._responder(200)
+            if self.path == "/voz":
+                voz = cuerpo.get("voz") if cuerpo else None
+                if not isinstance(voz, str) or not elegir_voz(voz):
+                    return self._responder(400)
+                return self._responder(202)
             if self.path == "/callar":
                 callar()
                 return self._responder(200)

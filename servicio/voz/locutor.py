@@ -46,6 +46,11 @@ class Locutor:
         self._ultimo: str | None = None
         self._activa: str | None = None
 
+    def cambiar_motor(self, motor) -> None:
+        """La voz nueva vale desde el próximo texto: el que está sonando termina con la anterior."""
+        with self._candado:
+            self.motor = motor
+
     def callar(self) -> None:
         with self._candado:
             self._turno += 1
@@ -93,9 +98,10 @@ class Locutor:
         frases = partir_frases(texto)
         if not frases:
             return True
-        frecuencia = self.motor.frecuencia
+        motor = self.motor  # un cambio de voz a mitad de texto vale para el próximo
+        frecuencia = motor.frecuencia
         with ThreadPoolExecutor(max_workers=1) as armador:
-            futuro = armador.submit(self.motor.sintetizar, frases[0][0])
+            futuro = armador.submit(motor.sintetizar, frases[0][0])
             with self.reproductor.sesion(frecuencia) as salida:
                 for i, (_, parrafo) in enumerate(frases):
                     try:
@@ -106,7 +112,7 @@ class Locutor:
                     if self._turno != turno:
                         return True
                     if i + 1 < len(frases):
-                        futuro = armador.submit(self.motor.sintetizar, frases[i + 1][0])
+                        futuro = armador.submit(motor.sintetizar, frases[i + 1][0])
                         pausa = self.pausa_parrafo if parrafo else self.pausa_frase
                     else:
                         pausa = COLA_FINAL

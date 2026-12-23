@@ -199,3 +199,34 @@ def test_estado_dice_si_las_teclas_no_andan():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@pytest.fixture
+def servicio_con_voces():
+    pedidas = []
+    srv = crear_servidor(
+        0, Cola(), callar=lambda: None, apagar=lambda: None, motor_nombre="piper",
+        elegir_voz=lambda voz: (pedidas.append(voz), voz in ("daniela", "claude"))[1],
+        estado_extra=lambda: {"voz": "daniela", "voz_estado": "lista"},
+    )
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", pedidas
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_post_voz_pide_el_cambio(servicio_con_voces):
+    url, pedidas = servicio_con_voces
+    assert pedir(f"{url}/voz", "POST", {"voz": "claude"})[0] == 202
+    assert pedidas == ["claude"]
+
+
+def test_post_voz_desconocida_400(servicio_con_voces):
+    url, pedidas = servicio_con_voces
+    assert pedir(f"{url}/voz", "POST", {"voz": "otra"})[0] == 400
+    assert pedir(f"{url}/voz", "POST", {"voz": 3})[0] == 400
+
+
+def test_estado_suma_lo_extra(servicio_con_voces):
+    url, _ = servicio_con_voces
+    assert pedir(f"{url}/estado")[1] == {"ok": True, "motor": "piper", "teclas": True, "voz": "daniela", "voz_estado": "lista"}

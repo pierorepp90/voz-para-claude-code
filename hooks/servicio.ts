@@ -3,7 +3,7 @@
 // $.clock.after(0), y el servicio y la preparación quedan desacoplados de Claude Code (lanzar.py).
 import type { EngineInterface } from 'claude-code'
 
-import { carpetaDatos, leerPreparacion, type Preparacion } from './datos'
+import { carpetaDatos, leerPreparacion, leerVoz, type Preparacion } from './datos'
 
 type $ = EngineInterface
 
@@ -14,7 +14,7 @@ const LATIDO_VIEJO_S = 60 // preparar.py renueva el latido cada 15 s
 const ESPERA_TRAS_ERROR_MS = 60 * 60 * 1000 // una preparación fallida se reintenta como mucho una vez por hora
 const CANDADO_MS = 10 * 60 * 1000 // sólo cubre buscar o instalar uv y Python; preparar.py lleva su latido
 
-export type EstadoServicio = { ok: boolean; teclas: boolean }
+export type EstadoServicio = { ok: boolean; teclas: boolean; voz?: string; vozPedida?: string; vozEstado?: string }
 export type Resultado = 'prendida' | 'lanzada' | 'preparando' | 'error'
 
 async function pedir($: $, ruta: string, cuerpo?: object, ms = 500): Promise<string | null> {
@@ -32,7 +32,14 @@ export async function estadoServicio($: $, ms = 300): Promise<EstadoServicio | n
   const t = await pedir($, '/estado', undefined, ms)
   if (t === null) return null
   try {
-    return { ok: true, teclas: JSON.parse(t).teclas !== false }
+    const v = JSON.parse(t)
+    return {
+      ok: true,
+      teclas: v.teclas !== false,
+      voz: typeof v.voz === 'string' ? v.voz : undefined,
+      vozPedida: typeof v.voz_pedida === 'string' ? v.voz_pedida : undefined,
+      vozEstado: typeof v.voz_estado === 'string' ? v.voz_estado : undefined,
+    }
   } catch {
     return { ok: true, teclas: true }
   }
@@ -40,6 +47,11 @@ export async function estadoServicio($: $, ms = 300): Promise<EstadoServicio | n
 
 export async function estaPrendida($: $, ms = 300): Promise<boolean> {
   return (await estadoServicio($, ms)) !== null
+}
+
+/** Pide al servicio que pase a otra voz (la baja si falta). */
+export async function pedirVoz($: $, voz: string): Promise<void> {
+  await pedir($, '/voz', { voz }, 1000)
 }
 
 export async function decir($: $, texto: string, { detalle, sesion }: { detalle?: string; sesion?: string } = {}) {
@@ -143,7 +155,7 @@ async function lanzarServicio($: $, prep: Preparacion) {
   const python = prep.python ?? (uv && (await pythonDeUv($, uv)))
   if (!python) return
   const datos = await carpetaDatos($)
-  await correr($, [python, `${$.plugin.root}/servicio/lanzar.py`, '--datos', datos, '--raiz', $.plugin.root], 15000)
+  await correr($, [python, `${$.plugin.root}/servicio/lanzar.py`, '--datos', datos, '--raiz', $.plugin.root], 15000, { VOZ_ELEGIDA: await leerVoz($) })
 }
 
 function enSegundoPlano($: $, trabajo: () => Promise<unknown>) {
