@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import tarfile
@@ -17,6 +18,8 @@ from collections import deque
 
 from .eco import Eco
 from .oido import FRECUENCIA, Oido
+
+log = logging.getLogger("voz")
 
 AQUI = Path(__file__).resolve().parents[1]
 VENTANA = 512  # muestras que Silero toma por vez a 16 kHz
@@ -78,6 +81,7 @@ def _huella(ruta: Path) -> str:
 UMBRAL = 0.5  # probabilidad de voz para empezar una frase
 UMBRAL_BAJO = 0.35  # por debajo, cuenta como silencio dentro de la frase
 VOZ_MIN_S = 0.25
+VOZ_CLARA_MIN_S = 0.5  # con probabilidad de voz alta (UMBRAL): un golpe, una tos o un murmullo no llegan
 FRASE_MAX_S = 60.0
 ANTES_S = 0.2  # lo que se guarda de antes de que arranque, para no comerse la primera sílaba
 DESPUES_S = 0.2
@@ -101,6 +105,7 @@ class DetectorSilero:
         self._en_voz = False
         self._callado = 0
         self._voz = 0
+        self._clara = 0
         self._listas: list[np.ndarray] = []
 
     def alimentar(self, muestras: np.ndarray) -> list[np.ndarray]:
@@ -116,13 +121,15 @@ class DetectorSilero:
         if not self._en_voz:
             self._antes.append(ventana)
             if p >= UMBRAL:
-                self._en_voz, self._frase, self._callado, self._voz = True, list(self._antes), 0, VENTANA
+                self._en_voz, self._frase, self._callado, self._voz, self._clara = True, list(self._antes), 0, VENTANA, VENTANA
                 self._antes.clear()
             return
         self._frase.append(ventana)
         if p >= UMBRAL_BAJO:
             self._callado = 0
             self._voz += VENTANA
+            if p >= UMBRAL:
+                self._clara += VENTANA
         else:
             self._callado += VENTANA
         if self._callado >= SILENCIO_PARA_MANDAR_S * FRECUENCIA:
@@ -134,9 +141,11 @@ class DetectorSilero:
         audio = np.concatenate(self._frase)
         if recortar:
             audio = audio[: len(audio) - self._callado + int(DESPUES_S * FRECUENCIA)]
-        if self._voz >= VOZ_MIN_S * FRECUENCIA:
+        if self._voz >= VOZ_MIN_S * FRECUENCIA and self._clara >= VOZ_CLARA_MIN_S * FRECUENCIA:
             self._listas.append(audio)
-        self._en_voz, self._frase, self._callado, self._voz = False, [], 0, 0
+        elif self._voz >= VOZ_MIN_S * FRECUENCIA:
+            log.info("descarté un sonido: %.2f s de voz clara, hace falta %.1f", self._clara / FRECUENCIA, VOZ_CLARA_MIN_S)
+        self._en_voz, self._frase, self._callado, self._voz, self._clara = False, [], 0, 0, 0
 
     def hablando(self) -> bool:
         return self._en_voz and self._callado < CALLADO_PARA_HABLANDO_S * FRECUENCIA

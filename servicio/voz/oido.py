@@ -47,13 +47,8 @@ INGLES = {
     "wanna", "gonna", "never", "really", "other", "than", "way", "put", "my", "your", "we", "they", "he", "she",
     "one", "two", "three", "four", "five", "hundred", "thousand", "because", "about", "there", "here", "so", "just",
 }
-LLAMADO_S = 8.0  # tras decir «Claude» solo, la frase siguiente vale sin repetirlo
-# Sólo se manda lo que empieza con «Claude»: así no se cuelan conversaciones de la habitación ni frases que el
-# reconocedor inventa con ruido. Dicho en castellano, «Claude» sale de muchas formas (cloud, clou, clod, claud,
-# klaud, glaud…) y a veces con algo delante («bueno, cloud…»): vale cualquiera de esas en las primeras palabras.
-PARECE_CLAUDE = re.compile(r"^[ckg]l(?:au|ou|ao|a|o|á|ó)u?(?:d|t|th)?(?:e|i)?(?:'?s)?$", re.IGNORECASE)
-PALABRAS_DELANTE = 2  # cuántas palabras puede haber antes de «Claude»
-TRAS_LA_PALABRA = re.compile(r"^[\s,.:;!¡?-]*")
+CONFIANZA_MIN = 0.68  # medido: frases dichas 0,74-0,99; inventadas con el micrófono casi mudo 0,37-0,63; seguridad promedio del reconocedor: por debajo, la frase es inventada con ruido
+SOBRE_AMBIENTE_MIN = 3.0  # cuánto tiene que sobresalir la frase del ruido de la habitación (una tele, alguien lejos)
 MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "mm", "mmm", "hm", "hmm", "ah", "uh", "este", "o", "sea", "aja", "ajá"}
 
 
@@ -69,18 +64,6 @@ def _parece_ingles(texto: str) -> bool:
     palabras = re.findall(r"[a-z']+", texto.lower())
     ingles = sum(p in INGLES for p in palabras)
     return ingles > 0 and ingles > sum(p in CASTELLANO for p in palabras)
-
-
-def palabra_clave(texto: str) -> str | None:
-    """Lo que sigue a «Claude» al principio de la frase ("" si se dijo sólo eso), o None si no empieza así."""
-    texto = str(texto or "")
-    for i, m in enumerate(re.finditer(r"[\wáéíóúüñ']+", texto)):
-        if i > PALABRAS_DELANTE:
-            return None
-        if PARECE_CLAUDE.match(m.group()):
-            resto = texto[m.end():]
-            return resto[TRAS_LA_PALABRA.match(resto).end():].strip()
-    return None
 
 
 def filtrar(texto: str, dichos: list[str]) -> str | None:
@@ -124,7 +107,6 @@ class Oido:
         self.ambiente = 0.005
         self._candado = threading.Lock()
         self._pendientes: dict[str, list[tuple[float, str]]] = {}
-        self._llamado_hasta = 0.0
         self._dichos: deque[tuple[float, str]] = deque()
         # (hora, energía cada 20 ms): lo que se escribió al parlante y lo que entró por el micrófono
         self._salida: list[tuple[float, float]] = []
@@ -231,31 +213,28 @@ class Oido:
         if pico < VOLUMEN_MIN:
             log.info("descarté una frase: llega muy baja (pico %.4f)", pico)
             return
+        # el nivel de la frase (lo más fuerte de lo dicho) contra el ruido de fondo de la habitación
+        niveles = [energia(frase[i:i + 480]) for i in range(0, len(frase), 480)]
+        sobre = float(np.percentile(niveles, 90)) / max(self.ambiente, 1e-6)
+        if sobre < SOBRE_AMBIENTE_MIN:
+            log.info("descarté una frase: no sobresale del ruido de fondo (pico %.3f, %.1f veces el ambiente)", pico, sobre)
+            return
         try:
             texto = self.reconocer(frase)
         except Exception:
             log.exception("no se pudo pasar a texto")
             return
-        resto = palabra_clave(texto)
-        if resto == "":
-            self._llamado_hasta = self.ahora() + LLAMADO_S
-            log.info("me llamaron: la frase siguiente va sin «Claude»")
+        confianza = getattr(self.reconocer, "confianza", None)
+        datos = f"pico {pico:.3f}, {sobre:.1f} veces el ambiente, seguridad {confianza if confianza is not None else 1:.2f}"
+        if confianza is not None and confianza < CONFIANZA_MIN:
+            log.info("descarté una frase de %d palabras: el reconocedor no está seguro (%s)", len(_palabras(texto)), datos)
             return
-        if resto is None:
-            if self.ahora() > self._llamado_hasta:
-                # sólo las dos primeras palabras, para ver cómo escribe el reconocedor «Claude»; el resto no va al registro
-                log.info("descarté una frase de %d palabras: no empieza con «Claude» (empieza «%s», pico %.3f)",
-                         len(_palabras(texto)), " ".join(_palabras(texto)[:2]), pico)
-                return
-            resto = texto
-        self._llamado_hasta = 0.0
-        texto = resto
         listo = filtrar(texto, self._dichos_recientes())
         if listo is None:
-            log.info("descarté una frase de %d palabras: ruido, eco o no parece castellano (pico %.3f)", len(_palabras(texto)), pico)
+            log.info("descarté una frase de %d palabras: ruido, eco o no parece castellano (%s)", len(_palabras(texto)), datos)
             return
         sesion = getattr(self.locutor, "activa", None) or ""
-        log.info("escuché una frase (%d palabras, pico %.3f)", len(listo.split()), pico)  # lo dicho no va al registro
+        log.info("escuché una frase (%d palabras, %s)", len(listo.split()), datos)  # lo dicho no va al registro
         with self._candado:
             self._pendientes.setdefault(sesion, []).append((self.ahora(), listo))
 

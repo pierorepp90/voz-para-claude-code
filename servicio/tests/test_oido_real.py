@@ -91,3 +91,12 @@ def test_detector_corta_las_frases_muy_largas():
     det = detector_falso()
     frases = alimentar_de_a_30ms(det, np.tile(VOZ, 61))
     assert len(frases) == 1 and len(frases[0]) / 16000 <= 60.5
+
+
+def test_detector_pide_medio_segundo_de_voz_clara():
+    # un golpe o un murmullo dudoso no alcanza: hace falta medio segundo con probabilidad de voz alta
+    det = DetectorSilero(lambda v: 0.9 if float(np.abs(v).mean()) > 0.1 else (0.4 if float(np.abs(v).mean()) > 0.02 else 0.05))
+    dudoso = np.full(16000, 0.05, dtype=np.float32)
+    assert alimentar_de_a_30ms(det, np.concatenate([VOZ[:4800], dudoso, CALLADO, CALLADO, CALLADO])) == []  # 0,3 s claros
+    frases = alimentar_de_a_30ms(det, np.concatenate([VOZ[:9600], dudoso, CALLADO, CALLADO, CALLADO]))  # 0,6 s claros
+    assert len(frases) == 1

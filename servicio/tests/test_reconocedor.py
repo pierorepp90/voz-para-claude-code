@@ -70,3 +70,11 @@ def test_parakeet_decodifica_con_los_saltos_de_tdt():
     jun = SesionFalsa(["encoder_outputs", "decoder_outputs"], joiner)
     p = Parakeet(enc, dec, jun, vocab, filtros=filtros_mel(F, 512, 128))
     assert p(np.zeros(F, np.float32)) == "hola mundo"
+
+
+def test_probabilidad_del_pedacito_elegido():
+    from voz.reconocedor import probabilidad_de
+
+    logits = np.array([0.0, 0.0, 10.0, 0.0, 99.0], dtype=np.float32)  # el último no es un pedacito (es una duración)
+    assert probabilidad_de(logits, 2, 4) > 0.99
+    assert abs(probabilidad_de(np.zeros(5, np.float32), 1, 4) - 0.25) < 1e-6

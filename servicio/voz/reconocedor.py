@@ -64,6 +64,13 @@ def rasgos_parakeet(audio: np.ndarray, filtros: np.ndarray) -> np.ndarray:
     return ((mel - media) / desvio)[None].astype(np.float32)
 
 
+def probabilidad_de(logits: np.ndarray, token: int, cuantos: int) -> float:
+    """La probabilidad que el modelo le dio al pedacito elegido, entre los <cuantos> primeros (el resto son duraciones)."""
+    x = np.asarray(logits[:cuantos], dtype=np.float64)
+    x = np.exp(x - x.max())
+    return float(x[token] / x.sum())
+
+
 class Parakeet:
     def __init__(self, codificador, decodificador, juntador, vocabulario: dict[int, str], filtros: np.ndarray | None = None):
         self.enc = codificador
@@ -91,6 +98,7 @@ class Parakeet:
         s2 = np.zeros_like(s1)
         dec, n1, n2 = self._decodificar(self.blanco, s1, s2)
         tokens: list[int] = []
+        seguridades: list[float] = []
         t, total, seguidos = 0, int(np.asarray(largos).reshape(-1)[0]), 0
         while t < total:
             logits = self.jun.run(None, {self._entradas_jun[0]: cod[:, :, t : t + 1], self._entradas_jun[1]: dec})[0].reshape(-1)
@@ -98,6 +106,7 @@ class Parakeet:
             salto = int(np.argmax(logits[self.blanco + 1 : self.blanco + 1 + DURACIONES]))
             if token != self.blanco:
                 tokens.append(token)
+                seguridades.append(probabilidad_de(logits, token, self.blanco + 1))
                 s1, s2 = n1, n2
                 dec, n1, n2 = self._decodificar(token, s1, s2)
                 seguidos += 1
@@ -106,6 +115,8 @@ class Parakeet:
             if salto:
                 seguidos = 0
             t += salto
+        # qué tan seguro estuvo, en promedio por pedacito: con ruido inventa frases con poca seguridad
+        self.confianza = float(np.mean(seguridades)) if seguridades else 0.0
         return "".join(self.vocabulario.get(k, "") for k in tokens).replace("\u2581", " ").strip()
 
 
