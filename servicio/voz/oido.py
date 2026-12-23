@@ -33,11 +33,35 @@ PARECIDO_MAX = 0.6
 COBERTURA_MAX = 0.6
 ECO_RECIENTE_S = 1.0
 PENDIENTE_S = 120.0
+VOLUMEN_MIN = 0.01  # pico de una frase: por debajo, el micrófono llega casi mudo y el reconocedor inventa
+# Con sonido malo, el reconocedor (que conoce varios idiomas) inventa frases en inglés: la voz es en castellano.
+CASTELLANO = {
+    "de", "la", "que", "el", "en", "y", "a", "los", "las", "se", "del", "lo", "le", "un", "una", "por", "con", "no",
+    "es", "para", "al", "mi", "me", "te", "tu", "su", "si", "sí", "ya", "pero", "como", "más", "esto", "eso", "este",
+    "esta", "está", "hay", "qué", "cómo", "dónde", "nada", "todo", "algo", "ahora", "bien", "dale", "vos", "yo",
+    "estoy", "hacé", "hace", "fijate", "otra", "otro", "muy", "también", "cuando", "donde", "porque", "favor",
+}
+INGLES = {
+    "the", "you", "i", "it", "it's", "that", "this", "is", "are", "was", "be", "to", "of", "and", "for", "with",
+    "what", "why", "how", "do", "did", "don't", "didn't", "can", "would", "should", "have", "had", "mean", "know",
+    "wanna", "gonna", "never", "really", "other", "than", "way", "put", "my", "your", "we", "they", "he", "she",
+    "one", "two", "three", "four", "five", "hundred", "thousand", "because", "about", "there", "here", "so", "just",
+}
 MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "mm", "mmm", "hm", "hmm", "ah", "uh", "este", "o", "sea", "aja", "ajá"}
 
 
 def _palabras(texto: str) -> list[str]:
     return re.findall(r"[\wáéíóúüñ]+", texto.lower())
+
+
+def _parece_ingles(texto: str) -> bool:
+    """Más palabras comunes del inglés que del castellano, sin tildes ni signos que lo delaten como castellano.
+    Los términos técnicos sueltos (test, deploy, commit) no cuentan para ninguno de los dos."""
+    if re.search(r"[áéíóúñ¿¡]", texto.lower()):
+        return False
+    palabras = re.findall(r"[a-z']+", texto.lower())
+    ingles = sum(p in INGLES for p in palabras)
+    return ingles > 0 and ingles > sum(p in CASTELLANO for p in palabras)
 
 
 def filtrar(texto: str, dichos: list[str]) -> str | None:
@@ -46,6 +70,8 @@ def filtrar(texto: str, dichos: list[str]) -> str | None:
     limpio = " ".join(str(texto or "").split())
     palabras = _palabras(limpio)
     if len(palabras) < 2 or all(p in MULETILLAS for p in palabras):
+        return None
+    if _parece_ingles(limpio):
         return None
     junto = " ".join(palabras)
     for dicho in dichos:
@@ -181,6 +207,10 @@ class Oido:
             self._guardar(frase)
 
     def _guardar(self, frase: np.ndarray) -> None:
+        pico = float(np.abs(frase).max()) if len(frase) else 0.0
+        if pico < VOLUMEN_MIN:
+            log.info("descarté una frase: llega muy baja (pico %.4f)", pico)
+            return
         try:
             texto = self.reconocer(frase)
         except Exception:
@@ -188,9 +218,10 @@ class Oido:
             return
         listo = filtrar(texto, self._dichos_recientes())
         if listo is None:
+            log.info("descarté una frase de %d palabras: ruido, eco o no parece castellano (pico %.3f)", len(_palabras(texto)), pico)
             return
         sesion = getattr(self.locutor, "activa", None) or ""
-        log.info("escuché una frase (%d palabras)", len(listo.split()))  # lo dicho no va al registro
+        log.info("escuché una frase (%d palabras, pico %.3f)", len(listo.split()), pico)  # lo dicho no va al registro
         with self._candado:
             self._pendientes.setdefault(sesion, []).append((self.ahora(), listo))
 

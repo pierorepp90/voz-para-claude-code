@@ -323,3 +323,22 @@ def test_prender_apagar_prender_mientras_se_baja_prepara_una_sola_vez():
     assert creados == [1]
     assert esperar(lambda: sum(not e.cerrada for e in entradas) == 1)
     mic.apagar()
+
+
+def test_filtra_frases_en_ingles():
+    # lo que inventa el reconocedor cuando el sonido llega mal: la voz es en castellano
+    for inventada in ["You never wanna write it.", "I had that.", "Three hundred.", "What did that? Because I don't know.",
+                      "Uh this would be careful that", "I mean I didn't awish for the card.", "It's the way.",
+                      "You put the blow uh runo. Other than really."]:
+        assert filtrar(inventada, []) is None, inventada
+    for dicha in ["¿no escuchamos nada de lo que digo?", "corré el test del deploy", "hacé el commit y el push",
+                  "publicalo ahora por favor", "estoy hablando y no pasa nada"]:
+        assert filtrar(dicha, []) == dicha, dicha
+
+
+def test_descarta_una_frase_demasiado_baja():
+    o, _, _ = oido(textos=("corré las pruebas de nuevo", "corré las pruebas de nuevo"))
+    o._guardar(np.full(4800, 0.003, dtype=np.float32))  # un micrófono casi mudo: lo que salga es inventado
+    assert o.retirar("s1") == []
+    o._guardar(np.full(4800, 0.3, dtype=np.float32))
+    assert o.retirar("s1") == ["corré las pruebas de nuevo"]
