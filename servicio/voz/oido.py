@@ -148,7 +148,7 @@ class Oido:
         if listo is None:
             return
         sesion = getattr(self.locutor, "activa", None) or ""
-        log.info("escuché: %s", listo if len(listo) <= 120 else listo[:120] + "…")
+        log.info("escuché una frase (%d palabras)", len(listo.split()))  # lo dicho no va al registro
         with self._candado:
             self._pendientes.setdefault(sesion, []).append(listo)
 
