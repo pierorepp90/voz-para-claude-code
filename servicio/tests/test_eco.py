@@ -37,14 +37,39 @@ def test_no_se_oye_si_la_persona_habla_encima_con_auriculares():
     assert not se_oye(envolvente(salida, F), envolvente(persona, F), ambiente=0.005)
 
 
-def test_eco_arranca_desconocido_y_aprende():
+def test_eco_pide_tres_medidas_limpias_para_auriculares_y_una_para_parlantes():
+    # lo seguro (parlantes: el micrófono no se oye a sí mismo) gana: una medida con eco alcanza para volver
     eco = Eco()
     assert eco.modo == "desconocido"
     salida = voz_sintetica()
-    eco.registrar(envolvente(salida, F), envolvente(np.zeros_like(salida) + 0.001, F), ambiente=0.005)
+    limpia = (envolvente(salida, F), envolvente(np.zeros_like(salida) + 0.001, F))
+    eco.registrar(*limpia, ambiente=0.005)
+    eco.registrar(*limpia, ambiente=0.005)
+    assert eco.modo == "desconocido"
+    eco.registrar(*limpia, ambiente=0.005)
     assert eco.modo == "auriculares"
     eco.registrar(envolvente(salida, F), envolvente(salida * 0.5, F), ambiente=0.005)
     assert eco.modo == "parlantes"
+    eco.registrar(*limpia, ambiente=0.005)
+    eco.registrar(*limpia, ambiente=0.005)
+    assert eco.modo == "parlantes"
+
+
+def silabas_al_azar(segundos=3.0, semilla=4):
+    """Sílabas de largo al azar: sin ritmo fijo, el eco sólo coincide con su retraso verdadero."""
+    rng = np.random.default_rng(semilla)
+    partes = []
+    while sum(len(p) for p in partes) < F * segundos:
+        largo = int(F * rng.uniform(0.08, 0.35))
+        partes.append(rng.standard_normal(largo).astype(np.float32) * 0.3 * (len(partes) % 2))
+    return np.concatenate(partes)[: int(F * segundos)]
+
+
+def test_se_oye_con_eco_de_medio_segundo():
+    salida = silabas_al_azar()
+    retraso = int(0.5 * F)
+    entrada = np.concatenate([np.zeros(retraso, dtype=np.float32), salida * 0.4])
+    assert se_oye(envolvente(salida, F), envolvente(entrada, F), ambiente=0.005)
 
 
 def test_eco_no_decide_con_menos_de_un_segundo():

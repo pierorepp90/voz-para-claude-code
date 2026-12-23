@@ -134,3 +134,12 @@ export async function leerMicrofono($: $): Promise<'prendido' | 'apagado'> {
 export async function guardarMicrofono($: $, valor: 'prendido' | 'apagado'): Promise<void> {
   await $.store.set('microfono', valor)
 }
+
+/** La clave que comparten el plugin y el servicio (ver servidor.py). Se crea una vez por instalación. */
+export async function leerClave($: $): Promise<string> {
+  const guardada = await $.store.get('clave')
+  if (typeof guardada === 'string' && /^[0-9a-f]{64}$/.test(guardada)) return guardada
+  const nueva = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('')
+  await $.store.set('clave', nueva)
+  return nueva
+}

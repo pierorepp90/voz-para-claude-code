@@ -187,3 +187,17 @@ def test_el_error_de_uv_queda_en_el_detalle(tmp_path, voces):
     estado = leer_estado(datos)
     assert estado["paso"] == "error"
     assert "no hay rueda para esta Mac" in estado["detalle"]
+
+
+def test_parte_completa_no_vuelve_a_pedir(tmp_path, monkeypatch):
+    # se cortó después de bajar todo y antes de ponerle el nombre: pedir «desde el final» da 416 para siempre
+    contenido = b"modelo entero"
+    destino = tmp_path / "m.bin"
+    (tmp_path / "m.bin.parte").write_bytes(contenido)
+
+    def no_pedir(*a, **k):
+        raise AssertionError("no tenía que pedir nada")
+
+    monkeypatch.setattr(preparar.urllib.request, "urlopen", no_pedir)
+    preparar._bajar("http://x/m.bin", destino, hashlib.sha256(contenido).hexdigest())
+    assert destino.read_bytes() == contenido

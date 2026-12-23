@@ -28,7 +28,7 @@ Es para él y para sus amigos (Windows y Mac con chip de Apple), con o sin auric
   - **no se oye a sí misma (auriculares):** el micrófono sigue abierto mientras habla; si la persona habla
     encima, la voz se calla y la escucha;
   - **se oye (parlantes):** el micrófono queda sordo mientras la voz habla y se abre al terminar; para cortarla,
-    Ctrl+Alt+N o el parlante.
+    Ctrl+Alt+M (Ctrl+Alt+N la pausa, y en pausa el micrófono escucha).
   Se vuelve a medir cada vez, así que sacarse los auriculares a mitad de la sesión se nota solo.
 
 ## Lo que no se hace

@@ -98,6 +98,7 @@ def main() -> int:
             elegir_voz=lambda voz: cambio.pedir(voz),
             estado_extra=lambda: {**cambio.estado(), **microfono.estado()},
             microfono=microfono,
+            clave=os.environ.get("VOZ_CLAVE") or None,
         )
     except OSError as e:
         log.error("el puerto %s está ocupado (¿la voz ya está prendida?): %s", puerto, e)

@@ -1,9 +1,19 @@
-"""API HTTP del servicio, sólo en 127.0.0.1."""
+"""API HTTP del servicio, sólo en 127.0.0.1.
+
+Con clave (la que el plugin le pasa al lanzarlo), cada pedido trae su hora y una prueba de que quien pide la
+conoce, sin mandarla: sha256 de la clave, la hora, el método, la ruta y el cuerpo. Una prueba sirve una sola vez y
+por un minuto. Cada respuesta va firmada con la clave y la prueba del pedido, así el plugin sabe que contestó este
+servicio y no otro programa que se puso en el puerto. Sirve contra otras cuentas de la misma computadora.
+"""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import socket
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
@@ -12,6 +22,20 @@ from .cola import Cola
 
 log = logging.getLogger("voz")
 MAX_DETALLE = 20000  # caracteres; el gancho ya corta en 1500 palabras
+VIGENCIA_MS = 60_000
+MAX_CUERPO = 1 << 20
+
+
+def _sha(datos: bytes) -> str:
+    return hashlib.sha256(datos).hexdigest()
+
+
+def prueba_de(clave: str, hora: str, metodo: str, ruta: str, cuerpo: bytes) -> str:
+    return _sha(f"{clave}\n{hora}\n{metodo}\n{ruta}\n{_sha(cuerpo)}".encode("utf-8"))
+
+
+def firma_de(clave: str, prueba: str, cuerpo: bytes) -> str:
+    return _sha(f"{clave}\n{prueba}\n".encode("utf-8") + cuerpo)
 
 
 class _Servidor(ThreadingHTTPServer):
@@ -41,8 +65,32 @@ def crear_servidor(
     elegir_voz: Callable[[str], bool] = lambda voz: False,
     estado_extra: Callable[[], dict] = dict,
     microfono=None,
+    clave: str | None = None,
 ) -> ThreadingHTTPServer:
+    usadas: dict[str, float] = {}
+    candado = threading.Lock()
+
+    def prueba_valida(hora_txt: str, prueba: str, metodo: str, ruta: str, cuerpo: bytes) -> bool:
+        try:
+            hora = int(hora_txt)
+        except ValueError:
+            return False
+        ahora = time.time() * 1000
+        if abs(ahora - hora) > VIGENCIA_MS:
+            return False
+        if not hmac.compare_digest(prueba.encode(), prueba_de(clave, hora_txt, metodo, ruta, cuerpo).encode()):
+            return False
+        with candado:
+            for vieja in [p for p, t in usadas.items() if ahora - t > 2 * VIGENCIA_MS]:
+                del usadas[vieja]
+            if prueba in usadas:
+                return False
+            usadas[prueba] = ahora
+        return True
+
     class Manejador(BaseHTTPRequestHandler):
+        _prueba = ""
+        _crudo = b""
         def log_message(self, *args):  # sin ruido en consola
             pass
 
@@ -51,19 +99,30 @@ def crear_servidor(
             self.send_response(estado)
             self.send_header("content-type", "application/json; charset=utf-8")
             self.send_header("content-length", str(len(datos)))
+            if clave and self._prueba:
+                self.send_header("x-voz-firma", firma_de(clave, self._prueba, datos))
             self.end_headers()
             self.wfile.write(datos)
 
-        def _leer_json(self) -> dict | None:
-            largo = int(self.headers.get("content-length") or 0)
+        def _leer_crudo(self) -> None:
+            """Lee el cuerpo entero antes de contestar nada (si no, Windows corta la conexión al rechazar)."""
             try:
-                valor = json.loads(self.rfile.read(largo).decode("utf-8") or "{}")
+                largo = min(int(self.headers.get("content-length") or 0), MAX_CUERPO)
+            except ValueError:
+                largo = 0
+            self._crudo = self.rfile.read(largo) if largo > 0 else b""
+
+        def _leer_json(self) -> dict | None:
+            try:
+                valor = json.loads(self._crudo.decode("utf-8") or "{}")
             except (ValueError, UnicodeDecodeError):
                 return None
             return valor if isinstance(valor, dict) else None
 
         def _rechazado(self, es_post: bool) -> bool:
-            """Sólo programas locales: nada que venga de un navegador ni con otro nombre de servidor (DNS rebinding)."""
+            """Sólo programas locales: nada que venga de un navegador ni con otro nombre de servidor (DNS rebinding);
+            con clave, sólo quien la conoce."""
+            self._leer_crudo()
             puerto_real = self.server.server_address[1]
             if self.headers.get("origin") is not None:
                 self._responder(403)
@@ -74,6 +133,13 @@ def crear_servidor(
             if es_post and not self.headers.get("content-type", "").lower().startswith("application/json"):
                 self._responder(415)
                 return True
+            if clave:
+                prueba = self.headers.get("x-voz-prueba", "")
+                metodo = "POST" if es_post else "GET"
+                if not prueba_valida(self.headers.get("x-voz-hora", ""), prueba, metodo, self.path, self._crudo):
+                    self._responder(401)
+                    return True
+                self._prueba = prueba
             return False
 
         def do_GET(self):

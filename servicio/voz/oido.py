@@ -22,7 +22,7 @@ from typing import Callable, Protocol
 
 import numpy as np
 
-from .eco import Eco, envolvente
+from .eco import CUADRO_S, RETRASO_MAX_S, Eco, en_rejilla, energia, envolvente, se_oye
 
 log = logging.getLogger("voz")
 FRECUENCIA = 16000
@@ -30,6 +30,9 @@ TOLERANCIA_ECO_S = 0.3
 INTERRUMPIR_S = 0.3
 DICHOS_S = 10.0
 PARECIDO_MAX = 0.6
+COBERTURA_MAX = 0.6
+ECO_RECIENTE_S = 1.0
+PENDIENTE_S = 120.0
 MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "mm", "mmm", "hm", "hmm", "ah", "uh", "este", "o", "sea", "aja", "ajá"}
 
 
@@ -38,14 +41,19 @@ def _palabras(texto: str) -> list[str]:
 
 
 def filtrar(texto: str, dichos: list[str]) -> str | None:
-    """El texto para mandar, o None si es ruido, sólo muletillas, una palabra suelta o eco de la voz."""
+    """El texto para mandar, o None si es ruido, sólo muletillas, una palabra suelta o eco de la voz (entera o
+    un pedazo de una frase que acaba de decir)."""
     limpio = " ".join(str(texto or "").split())
     palabras = _palabras(limpio)
     if len(palabras) < 2 or all(p in MULETILLAS for p in palabras):
         return None
     junto = " ".join(palabras)
     for dicho in dichos:
-        if SequenceMatcher(None, junto, " ".join(_palabras(dicho))).ratio() > PARECIDO_MAX:
+        otras = _palabras(dicho)
+        if SequenceMatcher(None, junto, " ".join(otras)).ratio() > PARECIDO_MAX:
+            return None
+        iguales = sum(b.size for b in SequenceMatcher(None, palabras, otras, autojunk=False).get_matching_blocks())
+        if iguales / len(palabras) > COBERTURA_MAX:
             return None
     return limpio
 
@@ -70,11 +78,13 @@ class Oido:
         self.prendido = True
         self.ambiente = 0.005
         self._candado = threading.Lock()
-        self._pendientes: dict[str, list[str]] = {}
+        self._pendientes: dict[str, list[tuple[float, str]]] = {}
         self._dichos: deque[tuple[float, str]] = deque()
-        self._salida: list[np.ndarray] = []
-        self._entrada: list[np.ndarray] = []
+        # (hora, energía cada 20 ms): lo que se escribió al parlante y lo que entró por el micrófono
+        self._salida: list[tuple[float, float]] = []
+        self._entrada: list[tuple[float, float]] = []
         self._sonaba = False
+        self._por_medir = False
         self._fin_sonido = -math.inf
         self._voz_desde: float | None = None
         self._interrumpio = False
@@ -84,9 +94,11 @@ class Oido:
         with self._candado:
             self._dichos.append((self.ahora(), texto))
 
-    def anotar_salida(self, audio: np.ndarray, frecuencia: int) -> None:
+    def anotar_salida(self, audio: np.ndarray, frecuencia: int, t: float | None = None) -> None:
+        t = self.ahora() if t is None else t
+        valores = envolvente(audio, frecuencia)
         with self._candado:
-            self._salida.append(envolvente(audio, frecuencia))
+            self._salida.extend((t + k * CUADRO_S, float(v)) for k, v in enumerate(valores))
 
     def _dichos_recientes(self) -> list[str]:
         limite = self.ahora() - DICHOS_S
@@ -95,26 +107,50 @@ class Oido:
                 self._dichos.popleft()
             return [t for _, t in self._dichos]
 
+    def _rejillas(self, salida, entrada, desde: float, hasta: float, extra_s: float):
+        n = int(round((hasta - desde) / CUADRO_S)) + 1
+        return (en_rejilla(salida, desde, n, rellenar=False),
+                en_rejilla(entrada, desde, n + int(extra_s / CUADRO_S), rellenar=True))
+
     def _medir_eco(self) -> None:
         with self._candado:
             salida, entrada = self._salida, self._entrada
             self._salida, self._entrada = [], []
-        if salida and entrada:
-            self.eco.registrar(np.concatenate(salida), np.concatenate(entrada), self.ambiente)
-            log.info("micrófono: modo %s", self.eco.modo)
+        self._por_medir = False
+        if not salida or not entrada:
+            return
+        s, e = self._rejillas(salida, entrada, salida[0][0], salida[-1][0], RETRASO_MAX_S)
+        self.eco.registrar(s, e, self.ambiente)
+        log.info("micrófono: modo %s", self.eco.modo)
 
-    def alimentar(self, cuadro: np.ndarray, sonando: bool) -> None:
+    def _es_eco_reciente(self, t: float) -> bool:
+        """¿Lo que «habla encima» es la voz misma? Compara el último segundo del micrófono con lo que salió."""
+        desde = t - ECO_RECIENTE_S - RETRASO_MAX_S
+        with self._candado:
+            salida = [p for p in self._salida if p[0] >= desde]
+            entrada = [p for p in self._entrada if p[0] >= desde]
+        if not salida or not entrada:
+            return False
+        s, e = self._rejillas(salida, entrada, desde, t, 0.0)
+        return se_oye(s, e, self.ambiente)
+
+    def alimentar(self, cuadro: np.ndarray, sonando: bool, t: float | None = None) -> None:
+        """Un cuadro del micrófono. <sonando> y <t> son de cuando se grabó, no de cuando se procesa."""
         if not self.prendido:
             return
-        t = self.ahora()
-        if sonando:
+        t = self.ahora() if t is None else t
+        if sonando and not self._sonaba and self._por_medir:
+            self._medir_eco()  # volvió a sonar antes de terminar de medir lo anterior
+        if sonando or self._por_medir:
             with self._candado:
-                self._entrada.append(envolvente(cuadro, self.frecuencia))
-        elif self._sonaba:
+                self._entrada.append((t, energia(cuadro)))
+        if not sonando and self._sonaba:
             self._fin_sonido = t
             self._interrumpio = False
             self._voz_desde = None
-            self._medir_eco()
+            self._por_medir = True
+        if self._por_medir and not sonando and t - self._fin_sonido >= RETRASO_MAX_S:
+            self._medir_eco()  # el eco llega con retraso: se mide cuando ya entró la cola
         self._sonaba = sonando
 
         escucha_encima = self.eco.modo == "auriculares"
@@ -122,8 +158,7 @@ class Oido:
             self.detector.reiniciar()
             return
         if not sonando and not self.detector.hablando():
-            energia = float(np.sqrt(np.mean(np.asarray(cuadro, dtype=np.float32) ** 2))) if len(cuadro) else 0.0
-            self.ambiente = 0.95 * self.ambiente + 0.05 * energia
+            self.ambiente = 0.95 * self.ambiente + 0.05 * energia(cuadro)
 
         frases = self.detector.alimentar(cuadro)
         if sonando and escucha_encima and not self._interrumpio:
@@ -131,6 +166,13 @@ class Oido:
                 if self._voz_desde is None:
                     self._voz_desde = t
                 elif t - self._voz_desde >= INTERRUMPIR_S:
+                    if self._es_eco_reciente(t):
+                        # no eran auriculares: es la voz que vuelve por el micrófono; no se corta ni se manda
+                        log.info("micrófono: se oye la voz, modo parlantes")
+                        self.eco.se_oyo()
+                        self.detector.reiniciar()
+                        self._voz_desde = None
+                        return
                     self._interrumpio = True
                     self.locutor.callar()
             else:
@@ -150,11 +192,19 @@ class Oido:
         sesion = getattr(self.locutor, "activa", None) or ""
         log.info("escuché una frase (%d palabras)", len(listo.split()))  # lo dicho no va al registro
         with self._candado:
-            self._pendientes.setdefault(sesion, []).append(listo)
+            self._pendientes.setdefault(sesion, []).append((self.ahora(), listo))
 
     def retirar(self, sesion: str) -> list[str]:
+        """Lo escuchado para esa conversación, una sola vez. Lo que nadie retiró en dos minutos se descarta."""
+        limite = self.ahora() - PENDIENTE_S
         with self._candado:
-            return self._pendientes.pop(sesion, [])
+            for otra in [k for k, v in self._pendientes.items() if all(t < limite for t, _ in v)]:
+                del self._pendientes[otra]
+            return [texto for t, texto in self._pendientes.pop(sesion, []) if t >= limite]
+
+    def vaciar(self) -> None:
+        with self._candado:
+            self._pendientes.clear()
 
 
 MUDO_S = 3.0  # tanto tiempo de ceros exactos es un micrófono que no manda sonido (en Mac, sin permiso)
@@ -166,7 +216,8 @@ MUDO = (
 
 
 class Microfono:
-    """Prende y apaga la escucha. Preparar el oído (bajar y cargar los modelos) corre en segundo plano."""
+    """Prende y apaga la escucha. Preparar el oído (bajar y cargar los modelos) corre en segundo plano, una sola
+    vez aunque se prenda y apague varias veces mientras tanto. Cada vuelta cierra la entrada que abrió."""
 
     def __init__(self, crear_oido: Callable[[], Oido], abrir_entrada: Callable[[Callable[[np.ndarray], None]], object],
                  marcar_activa: Callable[[str], None], sonando: Callable[[], bool]):
@@ -175,6 +226,7 @@ class Microfono:
         self._marcar_activa = marcar_activa
         self._sonando = sonando
         self._candado = threading.Lock()
+        self._preparando = threading.Lock()
         self.oido: Oido | None = None
         self._entrada = None
         self._vuelta = 0
@@ -195,43 +247,48 @@ class Microfono:
         with self._candado:
             if self._estado in ("preparando", "escuchando"):
                 return
-            self._vuelta += 1
+            self._vuelta += 1  # la vuelta anterior (con error) ve que ya no es la actual y cierra lo suyo
             vuelta = self._vuelta
             self._estado, self._detalle = "preparando", "preparando el micrófono"
         threading.Thread(target=self._arrancar, args=(vuelta,), daemon=True).start()
 
-    def _arrancar(self, vuelta: int) -> None:
-        try:
+    def _preparar_oido(self) -> Oido:
+        with self._preparando:
             if self.oido is None:
                 self.oido = self._crear_oido()
-            oido = self.oido
+            return self.oido
+
+    def _es_actual(self, vuelta: int) -> bool:
+        with self._candado:
+            return vuelta == self._vuelta
+
+    def _arrancar(self, vuelta: int) -> None:
+        entrada = None
+        try:
+            oido = self._preparar_oido()
             cuadros: queue.Queue = queue.Queue(maxsize=400)
 
             def recibir(cuadro: np.ndarray) -> None:
                 try:
-                    cuadros.put_nowait(cuadro)
+                    # la hora y si sonaba la voz, de cuando se grabó: el reconocimiento puede atrasar el proceso
+                    cuadros.put_nowait((oido.ahora(), self._sonando(), cuadro))
                 except queue.Full:
                     pass  # si el reconocimiento se atrasa, se pierde audio en vez de trabar la captura
 
-            with self._candado:
-                if vuelta != self._vuelta:
-                    return  # lo apagaron mientras se preparaba
+            if not self._es_actual(vuelta):
+                return  # lo apagaron mientras se preparaba
             entrada = self._abrir(recibir)
             with self._candado:
                 if vuelta != self._vuelta:
-                    entrada.close()
                     return
                 self._entrada = entrada
                 oido.prendido = True
                 self._estado, self._detalle = "escuchando", ""
             log.info("micrófono prendido")
             ceros = 0.0  # segundos de ceros exactos seguidos; un micrófono de verdad siempre tiene algo de ruido
-            while True:
-                with self._candado:
-                    if vuelta != self._vuelta:
-                        return
+            while self._es_actual(vuelta):
                 try:
-                    cuadro = cuadros.get(timeout=0.5)
+                    t, sonando, cuadro = cuadros.get(timeout=0.5)
                 except queue.Empty:
                     continue
                 if not np.any(cuadro):
@@ -247,12 +304,18 @@ class Microfono:
                             if vuelta == self._vuelta and self._estado == "error":
                                 self._estado, self._detalle = "escuchando", ""
                     ceros = 0.0
-                oido.alimentar(cuadro, self._sonando())
+                oido.alimentar(cuadro, sonando, t)
         except Exception as e:
             log.exception("no se pudo prender el micrófono")
             with self._candado:
                 if vuelta == self._vuelta:
                     self._estado, self._detalle = "error", f"no se pudo prender el micrófono: {e}"[:300]
+        finally:
+            if entrada is not None:
+                with self._candado:
+                    if self._entrada is entrada:
+                        self._entrada = None
+                _cerrar(entrada)
 
     def apagar(self) -> None:
         with self._candado:
@@ -261,12 +324,17 @@ class Microfono:
             self._estado, self._detalle = "apagado", ""
             if self.oido:
                 self.oido.prendido = False
+                self.oido.vaciar()  # lo que se terminó de reconocer al apagar no se manda la próxima vez
         if entrada is not None:
-            try:
-                entrada.close()
-            except Exception:
-                log.exception("al cerrar el micrófono")
+            _cerrar(entrada)  # ya mismo, para que se apague la luz del micrófono
         log.info("micrófono apagado")
 
     def retirar(self, sesion: str) -> list[str]:
         return self.oido.retirar(sesion) if self.oido else []
+
+
+def _cerrar(entrada) -> None:
+    try:
+        entrada.close()
+    except Exception:
+        log.exception("al cerrar el micrófono")

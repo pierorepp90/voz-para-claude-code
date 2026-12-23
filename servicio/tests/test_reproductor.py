@@ -131,3 +131,20 @@ def test_avisa_lo_que_suena_y_si_esta_sonando():
     assert avisos == [(100, 1000), (100, 1000), (50, 1000)]
     assert estados == [True, True, True]
     assert rep.sonando is False
+
+
+def test_no_cuenta_como_sonando_antes_del_primer_bloque_ni_en_pausa():
+    # el micrófono queda sordo mientras «suena»: armar la frase o estar en pausa no es sonar
+    rep, salida = reproductor_falso()
+    with rep.sesion(1000) as sesion:
+        assert rep.sonando is False  # abrió la salida pero Piper todavía arma la primera frase
+        hilo = threading.Thread(target=sesion.reproducir, args=(np.zeros(3000, dtype=np.float32),))
+        hilo.start()
+        time.sleep(0.05)
+        assert rep.sonando is True
+        rep.alternar_pausa()
+        time.sleep(0.05)
+        assert rep.sonando is False
+        rep.alternar_pausa()
+        hilo.join()
+    assert rep.sonando is False

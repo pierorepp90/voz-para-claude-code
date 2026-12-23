@@ -277,3 +277,71 @@ def test_sin_microfono_responde_vacio(servicio):
     url, *_ = servicio
     assert pedir(f"{url}/escuchado?sesion=s1")[1] == {"textos": []}
     assert pedir(f"{url}/microfono", "POST", {"prendido": True, "sesion": "s1"})[0] == 503
+
+
+CLAVE = "clave-de-prueba"
+
+
+def _sha(texto: bytes | str) -> str:
+    import hashlib
+
+    return hashlib.sha256(texto if isinstance(texto, bytes) else texto.encode("utf-8")).hexdigest()
+
+
+def prueba_de(metodo: str, ruta: str, cuerpo: bytes, hora: int) -> str:
+    return _sha(f"{CLAVE}\n{hora}\n{metodo}\n{ruta}\n{_sha(cuerpo)}")
+
+
+@pytest.fixture
+def con_clave():
+    escuchados = {"s1": ["corré las pruebas"]}
+
+    class Mic:
+        def retirar(self, sesion):
+            return escuchados.pop(sesion, [])
+
+    srv = crear_servidor(0, Cola(), callar=lambda: None, apagar=lambda: None, motor_nombre="falso", microfono=Mic(),
+                         clave=CLAVE)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def pedir_firmado(url, ruta, metodo="GET", cuerpo=None, hora=None, prueba=None):
+    import time
+
+    datos = b"" if cuerpo is None else json.dumps(cuerpo).encode("utf-8")
+    hora = int(time.time() * 1000) if hora is None else hora
+    prueba = prueba or prueba_de(metodo, ruta, datos, hora)
+    req = urllib.request.Request(url + ruta, data=datos if metodo == "POST" else None, method=metodo,
+                                 headers={"content-type": "application/json", "x-voz-hora": str(hora), "x-voz-prueba": prueba})
+    try:
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.status, r.read(), r.headers.get("x-voz-firma"), prueba
+    except urllib.error.HTTPError as e:
+        return e.code, b"", None, prueba
+
+
+def test_con_clave_rechaza_lo_que_no_trae_prueba(con_clave):
+    assert pedir(f"{con_clave}/escuchado?sesion=s1")[0] == 401
+    assert pedir(f"{con_clave}/microfono", "POST", {"prendido": True})[0] == 401
+    estado, *_ = pedir_firmado(con_clave, "/escuchado?sesion=s1", prueba="0" * 64)
+    assert estado == 401
+
+
+def test_con_clave_atiende_y_firma_la_respuesta(con_clave):
+    estado, cuerpo, firma, prueba = pedir_firmado(con_clave, "/escuchado?sesion=s1")
+    assert estado == 200 and json.loads(cuerpo) == {"textos": ["corré las pruebas"]}
+    assert firma == _sha(f"{CLAVE}\n{prueba}\n".encode("utf-8") + cuerpo)
+
+
+def test_con_clave_no_acepta_pruebas_repetidas_ni_viejas(con_clave):
+    import time
+
+    hora = int(time.time() * 1000)
+    assert pedir_firmado(con_clave, "/estado", hora=hora)[0] == 200
+    assert pedir_firmado(con_clave, "/estado", hora=hora)[0] == 401  # la misma otra vez
+    assert pedir_firmado(con_clave, "/estado", hora=hora - 120_000)[0] == 401  # de hace dos minutos
+    otro = prueba_de("POST", "/microfono", b'{"prendido": false}', hora)  # la prueba de otro pedido
+    assert pedir_firmado(con_clave, "/estado", hora=hora, prueba=otro)[0] == 401

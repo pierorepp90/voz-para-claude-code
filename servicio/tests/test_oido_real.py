@@ -94,3 +94,39 @@ def test_detector_silero_arma_ventanas_de_512_y_entrega_frases():
     assert det.hablando()
     det.reiniciar()
     assert not det.hablando() and det.alimentar(np.ones(100, dtype=np.float32)) == []
+
+
+def _manifiesto(paquete):
+    return {
+        "detector": {"url": "https://x/vad.onnx", "sha256": hashlib.sha256(b"vad").hexdigest(), "archivo": "vad.onnx"},
+        "modelo": {"url": "https://x/modelo.tar.bz2", "sha256": hashlib.sha256(paquete).hexdigest(), "carpeta": "modelo-x",
+                   "tipo": "whisper", "archivos": {"encoder": "encoder.onnx", "decoder": "decoder.onnx", "tokens": "tokens.txt"}},
+    }
+
+
+def test_extraccion_cortada_no_deja_archivos_con_nombre_final_y_no_vuelve_a_bajar(tmp_path, monkeypatch):
+    import pytest
+
+    paquete = _tar_bz2("modelo-x", {"encoder.onnx": b"e" * 1000, "decoder.onnx": b"d", "tokens.txt": b"t"})
+    servidos = {"https://x/vad.onnx": b"vad", "https://x/modelo.tar.bz2": paquete}
+    bajadas = []
+
+    def bajar(url, destino, huella):
+        bajadas.append(url)
+        destino.write_bytes(servidos[url])
+
+    original = tarfile.TarFile.extractall
+
+    def se_corta(self, path=".", *a, **k):
+        Path(path, "modelo-x").mkdir(parents=True, exist_ok=True)
+        Path(path, "modelo-x", "encoder.onnx").write_bytes(b"e" * 10)  # a medias
+        raise KeyboardInterrupt("se apagó el servicio")
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", se_corta)
+    with pytest.raises(KeyboardInterrupt):
+        asegurar_modelos(tmp_path, _manifiesto(paquete), bajar)
+    assert not (tmp_path / "modelo-x").exists()
+    monkeypatch.setattr(tarfile.TarFile, "extractall", original)
+    rutas = asegurar_modelos(tmp_path, _manifiesto(paquete), bajar)
+    assert rutas["encoder"].read_bytes() == b"e" * 1000
+    assert bajadas == ["https://x/vad.onnx", "https://x/modelo.tar.bz2"]  # el paquete bueno no se vuelve a bajar

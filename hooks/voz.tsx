@@ -49,7 +49,8 @@ const nivel = atom({ plugin: 'voz', key: 'nivel' } as const, 'resumen' as VozNiv
 const vozElegida = atom({ plugin: 'voz', key: 'voz' } as const, 'daniela')
 const voces = atom({ plugin: 'voz', key: 'voces' } as const, [{ value: 'daniela', label: 'Daniela (Argentina)' }])
 const microfono = atom({ plugin: 'voz', key: 'microfono' } as const, 'apagado' as VozMicrofono)
-const ICONO_MICROFONO: Record<VozMicrofono, string> = { apagado: '🎙️', escuchando: '🎙️', preparando: '⏳', error: '⚠️' }
+// escuchando lleva el punto rojo de «grabando»: tiene que verse claro que el micrófono está abierto
+const ICONO_MICROFONO: Record<VozMicrofono, string> = { apagado: '🎙️', escuchando: '🎙️🔴', preparando: '⏳', error: '⚠️' }
 
 const NIVELES: VozNivel[] = ['resumen', 'medio', 'todo']
 const NOMBRE_NIVEL: Record<VozNivel, string> = { resumen: 'Resumen', medio: 'Medio', todo: 'Todo' }
@@ -108,11 +109,18 @@ async function calcularMicrofono($: $): Promise<VozMicrofono> {
   return 'preparando'
 }
 
-/** Si la persona dejó el micrófono prendido y el servicio lo tiene apagado (recién arrancado), se lo vuelve a pedir. */
+/** Deja el micrófono del servicio como lo dejó la persona: prendido si se reinició el servicio, apagado si quedó
+ *  escuchando (dos toques seguidos, otra ventana). Con el micrófono prendido el servicio tiene que estar andando,
+ *  aunque la voz esté apagada. */
 async function sincronizarMicrofono($: $): Promise<void> {
-  if ((await leerMicrofono($)) !== 'prendido') return
+  const quiere = await leerMicrofono($)
   const servicio = await estadoServicio($)
-  if (servicio?.microfono === 'apagado') await pedirMicrofono($, true, await $.session.id())
+  if (!servicio) {
+    if (quiere === 'prendido') await asegurarServicio($)
+    return
+  }
+  if (quiere === 'prendido' && servicio.microfono === 'apagado') await pedirMicrofono($, true, await $.session.id())
+  if (quiere === 'apagado' && servicio.microfono !== undefined && servicio.microfono !== 'apagado') await pedirMicrofono($, false)
 }
 
 async function refrescar($: $): Promise<void> {
@@ -137,10 +145,20 @@ async function sincronizarVoz($: $): Promise<void> {
   const servicio = await estadoServicio($)
   if (!servicio || servicio.vozPedida === undefined || servicio.vozEstado === 'bajando') return
   const quiero = await leerVoz($)
+  if (servicio.vozEstado === 'error' && servicio.vozPedida === quiero && servicio.voz && servicio.voz !== quiero) {
+    // no se pudo bajar: el desplegable vuelve a la que sigue hablando y /voz dice por qué
+    const nombreDe = async (id: string) => (await leerVoces($)).find(v => v.value === id)?.label ?? id
+    await $.store.set('errorVoz', { nombre: await nombreDe(quiero), detalle: servicio.vozDetalle ?? '', sigue: await nombreDe(servicio.voz) })
+    await guardarVoz($, servicio.voz)
+    await update($, vozElegida, () => servicio.voz as string)
+    await pedirVoz($, servicio.voz)
+    return
+  }
   if (servicio.vozPedida !== quiero) await pedirVoz($, quiero)
 }
 
 async function elegirVoz($: $, voz: string): Promise<void> {
+  await $.store.set('errorVoz', null)
   await guardarVoz($, voz)
   await update($, vozElegida, () => voz)
   await pedirVoz($, voz)
@@ -166,7 +184,8 @@ async function prenderMicrofono($: $): Promise<void> {
   await guardarMicrofono($, 'prendido')
   await update($, microfono, () => 'preparando')
   await asegurarServicio($, { forzar: true })
-  await pedirMicrofono($, true, await $.session.id())
+  // si mientras tanto lo apagaron (dos toques seguidos), no se prende
+  if ((await leerMicrofono($)) === 'prendido') await pedirMicrofono($, true, await $.session.id())
   await refrescar($)
 }
 
@@ -195,6 +214,10 @@ async function textoEstado($: $, cwd: string | undefined, recien?: Resultado): P
   else if (prep && prep.paso !== 'lista') partes.push(`Preparando la voz: ${prep.detalle ?? ''}`)
   else if (!servicio && (await noArranca($))) partes.push('La voz no arranca: mirá registro.txt en la carpeta de datos del plugin. Para reintentar: /voz prender.')
   if (servicio && !servicio.teclas) partes.push(SIN_TECLAS)
+  const errorVoz = (await $.store.get('errorVoz')) as { nombre?: string; detalle?: string; sigue?: string } | undefined
+  if (errorVoz?.nombre) {
+    partes.push(`No se pudo bajar la voz ${errorVoz.nombre}${errorVoz.detalle ? `: ${errorVoz.detalle}` : ''}. Sigue ${errorVoz.sigue ?? 'la anterior'}; para reintentar, elegila de nuevo.`)
+  }
   if ((await leerMicrofono($)) === 'prendido') {
     partes.push(
       servicio?.microfono === 'error'
@@ -260,7 +283,7 @@ export const register: Register = on => {
       $.clock.every(CADA_MS, () => {
         cuidarRecuadro($)
       })
-      if ((await leerPreferencia($)) === 'prendida') {
+      if ((await leerPreferencia($)) === 'prendida' || (await leerMicrofono($)) === 'prendido') {
         $.clock.after(0, () => {
           asegurarServicio($).then(() => refrescar($), () => {})
         })
@@ -276,9 +299,15 @@ export const register: Register = on => {
     try {
       cwd = e.cwd
       if (!e.agent_id) turno.trabajando = true
+      // con el micrófono prendido, lo que digas va a la conversación donde escribiste último, hable o no la voz
+      let marcada = false
+      if (interactiva && !e.agent_id && (await leerMicrofono($)) === 'prendido') {
+        await marcarActiva($, e.session_id)
+        marcada = true
+      }
       if (!interactiva || e.agent_id || (await estaSilenciado($, e.cwd)) || (await leerPreferencia($)) === 'apagada') return r
       const servicio = await asegurarServicio($)
-      if (servicio === 'prendida') await marcarActiva($, e.session_id)
+      if (servicio === 'prendida' && !marcada) await marcarActiva($, e.session_id)
       if (servicio !== 'prendida' && servicio !== 'lanzada') return r
       return { ...r, additionalContext: [...(r.additionalContext ?? []), INSTRUCCIONES[await leerNivel($)]] }
     } catch {
@@ -326,6 +355,16 @@ export const register: Register = on => {
       else if (c.kind === 'tool' || c.kind === 'stop') await leer()
     }
     await leer()
+  })
+
+  // después de /clear la conversación cambia de id: lo que digas tiene que ir a la nueva
+  on('classic.SessionStart', async ($, e, next) => {
+    try {
+      if (interactiva && e.source === 'clear' && (await leerMicrofono($)) === 'prendido') await marcarActiva($, e.session_id)
+    } catch {
+      // sigue como estaba
+    }
+    return next(e)
   })
 
   on('classic.Notification', async ($, e, next) => {

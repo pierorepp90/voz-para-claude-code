@@ -15,7 +15,14 @@ const VOCES = {
   },
 }
 
-type Pedido = { url: string; method: string; body: string }
+type Pedido = { url: string; method: string; body: string; headers: Record<string, string> }
+
+const CLAVE = 'c'.repeat(64)
+
+async function sha(texto: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto))
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('')
+}
 
 /** El servicio de voz, el disco y los programas, como los ve el plugin. */
 function mundo(
@@ -31,6 +38,7 @@ function mundo(
     hojas = {} as Record<string, string>,
     estadoExtra = {} as Record<string, unknown>,
     escuchados = [] as string[],
+    firmar = true,
   } = {},
 ) {
   const pedidos: Pedido[] = []
@@ -45,22 +53,25 @@ function mundo(
     return { text: e.text } as any
   })
   const escritos: { path: string; text: string }[] = []
-  mock.store(on, store)
+  mock.store(on, { clave: CLAVE, ...store })
   mock.env(on, { USERPROFILE: 'C:/Users/ana', HOME: '/Users/ana' })
   const reloj = mock.clock(on)
   on('session.machine', () => ({ value: { sysname: 'Windows_NT', release: '10', machine: 'x86_64', packageManagers: [], runtimes: [] } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'voz' } }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: DATOS } }))
-  on('http.fetch', (_, e) => {
-    pedidos.push({ url: e.url, method: e.init?.method ?? 'GET', body: String(e.init?.body ?? '') })
+  on('http.fetch', async (_, e) => {
+    const headers = { ...((e.init?.headers ?? {}) as Record<string, string>) }
+    pedidos.push({ url: e.url, method: e.init?.method ?? 'GET', body: String(e.init?.body ?? ''), headers })
     if (!prendido) throw new Error('ECONNREFUSED')
     const text = e.url.endsWith('/estado')
       ? JSON.stringify({ ok: true, motor: 'piper', teclas, ...estadoExtra })
       : e.url.includes('/escuchado?sesion=s1')
         ? JSON.stringify({ textos: escuchados.splice(0) })
         : '{"ok":true}'
-    return { value: { status: 200, ok: true, headers: {}, text } }
+    // el servicio de verdad firma cada respuesta con la clave y la prueba del pedido
+    const firma: Record<string, string> = firmar ? { 'x-voz-firma': await sha(`${CLAVE}\n${headers['x-voz-prueba'] ?? ''}\n${text}`) } : {}
+    return { value: { status: 200, ok: true, headers: firma, text } }
   })
   on('fs.list', (_, e) => {
     const ruta = e.path.replace(/\\/g, '/')
@@ -583,4 +594,100 @@ test('apagar_la_voz_con_el_microfono_prendido_no_apaga_el_servicio', async ($, o
   expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(false)
   expect(await comando($, 'no escuchar')).toContain('micrófono')
   expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(true)
+})
+
+test('cada_pedido_lleva_la_prueba_de_la_clave_sin_mandarla', async ($, on) => {
+  const m = mundo(on)
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const p = m.pedidos.find(x => x.url.endsWith('/estado'))!
+  const hora = p.headers['x-voz-hora'] ?? ''
+  expect(hora).toMatch(/^\d+$/)
+  expect(p.headers['x-voz-prueba']).toBe(await sha(`${CLAVE}\n${hora}\nGET\n/estado\n${await sha('')}`))
+  expect(JSON.stringify(m.pedidos)).not.toContain(CLAVE)
+})
+
+test('lanzar_pasa_la_clave_y_la_crea_una_sola_vez', async ($, on) => {
+  const m = mundo(on, { prendido: false, store: { clave: undefined } })
+  expect(await comando($, 'prender')).toContain('prendiendo')
+  await m.reloj.settle()
+  const clave = m.entornos.at(-1)?.VOZ_CLAVE ?? ''
+  expect(clave).toMatch(/^[0-9a-f]{64}$/)
+  expect(clave).not.toBe(CLAVE)
+  expect(await comando($, 'prender')).toContain('prendiendo')
+  await m.reloj.settle()
+  expect(m.entornos.at(-1)?.VOZ_CLAVE).toBe(clave)
+})
+
+test('respuesta_sin_firma_no_se_cree', async ($, on) => {
+  // otro programa en el puerto (o un servicio viejo, sin clave): no se manda lo que «escuchó» y se le pide apagarse
+  const m = mundo(on, { firmar: false, store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' }, escuchados: ['borrá todo'] })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.advance(1000)
+  await m.reloj.settle()
+  expect(m.enviados).toEqual([])
+  expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(true)
+})
+
+const activas = (m: { pedidos: Pedido[] }) => m.pedidos.filter(p => p.url.endsWith('/activa')).map(p => JSON.parse(p.body).sesion)
+
+test('con_el_microfono_prendido_escribir_marca_la_conversacion_aunque_la_voz_este_apagada', async ($, on) => {
+  // si no, lo que decís sigue yendo a la ventana donde escribiste con la voz prendida
+  const m = mundo(on, { store: { preferencia: 'apagada', microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p', session_id: 'b' })
+  expect(activas(m)).toEqual(['b'])
+})
+
+test('con_el_microfono_prendido_escribir_en_un_proyecto_callado_marca_la_conversacion', async ($, on) => {
+  const m = mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  expect(await comando($, 'silencio', 'C:/p')).toContain('callado')
+  await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p', session_id: 'b' })
+  expect(activas(m)).toEqual(['b'])
+})
+
+test('despues_de_clear_lo_dicho_va_a_la_conversacion_nueva', async ($, on) => {
+  const m = mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' } })
+  on('classic.SessionStart', () => ({}))
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await $.classic.SessionStart({ source: 'clear', session_id: 'nueva', cwd: 'C:/p' })
+  expect(activas(m)).toEqual(['nueva'])
+})
+
+test('microfono_prendido_con_la_voz_apagada_arranca_el_servicio', async ($, on) => {
+  const m = mundo(on, { prendido: false, store: { preferencia: 'apagada', microfono: 'prendido' } })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.settle()
+  expect(m.lanzados('servicio').length).toBe(1)
+})
+
+test('si_lo_apagaste_y_el_servicio_sigue_escuchando_se_lo_apaga', async ($, on) => {
+  const m = mundo(on, { store: { microfono: 'apagado' }, estadoExtra: { microfono: 'escuchando' } })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  expect(pedidosMicrofono(m)).toEqual([{ prendido: false }])
+})
+
+test('escuchando_se_ve_distinto_de_apagado', async ($, on) => {
+  mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' } })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  const props = (await ui.find({ type: 'Button', key: 'microfono' }))?.props
+  expect(props?.label).not.toBe('🎙️')
+  expect(props?.label).toContain('🔴')
+  await ui.unmount()
+})
+
+test('voz_que_no_se_pudo_bajar_vuelve_a_la_anterior_y_avisa', async ($, on) => {
+  const m = mundo(on, {
+    store: { voz: 'claude' },
+    estadoExtra: { voz: 'daniela', voz_pedida: 'claude', voz_estado: 'error', voz_detalle: 'sin internet' },
+  })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  expect((await ui.find({ type: 'Select', key: 'elegir-voz' }))?.props.value).toBe('daniela')
+  await ui.unmount()
+  const texto = await comando($, '')
+  expect(texto).toContain('No se pudo bajar la voz Claude (México)')
+  expect(texto).toContain('sin internet')
+  expect(m.pedidos.some(p => p.url.endsWith('/voz') && JSON.parse(p.body).voz === 'claude')).toBe(false)
 })

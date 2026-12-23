@@ -16,6 +16,13 @@ def test_filtra_muletillas_y_una_palabra():
     assert filtrar("  Corré las pruebas  ", []) == "Corré las pruebas"
 
 
+def test_filtra_un_pedazo_de_lo_que_dijo_la_voz():
+    dichos = ["Listo, cambié el archivo de configuración y corrí todas las pruebas, que pasaron bien."]
+    assert filtrar("listo cambié el archivo", dichos) is None
+    assert filtrar("y corrí todas las pruebas", dichos) is None
+    assert filtrar("cambiá el archivo de nuevo", dichos) == "cambiá el archivo de nuevo"
+
+
 def test_filtra_lo_que_dijo_la_voz():
     dichos = ["Listo, pasan las pruebas y falta publicar."]
     assert filtrar("listo pasan las pruebas y falta publicar", dichos) is None
@@ -201,4 +208,118 @@ def test_microfono_mudo_avisa_y_se_arregla_solo():
     assert "permiso" in mic.estado()["microfono_detalle"]
     entradas[0].al_recibir(np.full(CUADRO, 0.001, dtype=np.float32))
     assert esperar(lambda: mic.estado()["microfono"] == "escuchando")
+    mic.apagar()
+
+
+F = 16000
+
+
+def voz_de_salida(segundos=2.0, semilla=1):
+    rng = np.random.default_rng(semilla)
+    n = int(F * segundos)
+    silabas = (np.sin(np.linspace(0, segundos * 2 * np.pi * 5.0, n)) > 0).astype(np.float32)
+    return rng.standard_normal(n).astype(np.float32) * 0.3 * silabas
+
+
+def sonar_con_parlantes(o, reloj, salida, sintesis_s=0.6, retraso_s=0.1, ganancia=0.4):
+    """Como pasa de verdad: la salida abre, Piper tarda en armar la primera frase, y recién ahí suena; el
+    micrófono oye lo que sale con un retraso. Cada cuadro de micrófono son 30 ms; cada bloque de salida, 100 ms."""
+    ruido = np.random.default_rng(3)
+    eco = np.concatenate([np.zeros(int(F * (sintesis_s + retraso_s)), dtype=np.float32), salida * ganancia,
+                          np.zeros(int(F * 0.5), dtype=np.float32)])
+    t0 = reloj.t
+    bloque = int(F * 0.1)
+    escrito = 0
+    for i in range(0, len(eco) - CUADRO, CUADRO):
+        t = t0 + i / F
+        while escrito < len(salida) and t0 + sintesis_s + escrito / F <= t:
+            o.anotar_salida(salida[escrito:escrito + bloque], F, t=t0 + sintesis_s + escrito / F)
+            escrito += bloque
+        sonando = t < t0 + sintesis_s + len(salida) / F
+        cuadro = eco[i:i + CUADRO] + ruido.standard_normal(CUADRO).astype(np.float32) * 0.002
+        reloj.t = t
+        o.alimentar(cuadro, sonando=sonando, t=t)
+    reloj.t += 0.1
+    o.alimentar(np.zeros(CUADRO, dtype=np.float32), sonando=False)
+
+
+def test_parlantes_con_sintesis_lenta_no_pasan_a_auriculares():
+    # antes: el micrófono medía desde que se abría la salida y el eco quedaba fuera de la ventana → «auriculares»
+    o, locutor, reloj = oido()
+    for vuelta in range(4):
+        sonar_con_parlantes(o, reloj, voz_de_salida(semilla=vuelta + 1))
+        assert o.eco.modo != "auriculares", f"vuelta {vuelta}"
+    assert o.eco.modo == "parlantes"
+    assert locutor.callado == 0
+
+
+def test_auriculares_sin_eco_se_aprenden_con_tres_medidas():
+    o, _, reloj = oido()
+    for vuelta in range(3):
+        sonar_con_parlantes(o, reloj, voz_de_salida(semilla=vuelta + 1), ganancia=0.0)
+    assert o.eco.modo == "auriculares"
+
+
+def test_auriculares_que_resultan_parlantes_no_cortan_la_voz():
+    # creía auriculares, pero lo que «habla encima» es el eco de la voz: no se corta, y pasa a parlantes
+    o, locutor, reloj = oido(modo="auriculares")
+    o.detector = DetectorFalso()
+    o.detector.alimentar = lambda m: (setattr(o.detector, "_hablando", float(np.abs(m).mean()) > 0.02), [])[1]
+    sonar_con_parlantes(o, reloj, voz_de_salida(3.0), ganancia=0.8)
+    assert locutor.callado == 0
+    assert o.eco.modo == "parlantes"
+    assert o.retirar("s1") == []
+
+
+def test_apagar_vacia_lo_pendiente():
+    entradas = []
+    o, _, reloj = oido()
+    mic = Microfono(lambda: o, abrir_entrada=lambda cb: entradas.append(EntradaFalsa(cb)) or entradas[-1],
+                    marcar_activa=lambda s: None, sonando=lambda: False)
+    mic.prender("s1")
+    assert esperar(lambda: mic.estado()["microfono"] == "escuchando")
+    hablar(o, reloj)  # la frase terminó de reconocerse justo al apagar
+    mic.apagar()
+    mic.prender("s1")
+    assert esperar(lambda: mic.estado()["microfono"] == "escuchando")
+    assert mic.retirar("s1") == []
+
+
+def test_reintentar_tras_error_cierra_el_microfono_anterior():
+    entradas = []
+    mic = Microfono(lambda: oido()[0], abrir_entrada=lambda cb: entradas.append(EntradaFalsa(cb)) or entradas[-1],
+                    marcar_activa=lambda s: None, sonando=lambda: False)
+    mic.prender("s1")
+    assert esperar(lambda: mic.estado()["microfono"] == "escuchando")
+    for _ in range(101):
+        entradas[0].al_recibir(SILENCIO)
+    assert esperar(lambda: mic.estado()["microfono"] == "error")
+    mic.prender("s1")  # «Para reintentar: /voz escuchar»
+    assert esperar(lambda: len(entradas) == 2 and mic.estado()["microfono"] == "escuchando")
+    assert esperar(lambda: entradas[0].cerrada)
+    mic.apagar()
+    assert all(e.cerrada for e in entradas)
+
+
+def test_prender_apagar_prender_mientras_se_baja_prepara_una_sola_vez():
+    import threading
+
+    listo = threading.Event()
+    creados = []
+
+    def crear_oido():
+        creados.append(1)
+        listo.wait(2)
+        return oido()[0]
+
+    entradas = []
+    mic = Microfono(crear_oido, abrir_entrada=lambda cb: entradas.append(EntradaFalsa(cb)) or entradas[-1],
+                    marcar_activa=lambda s: None, sonando=lambda: False)
+    mic.prender("s1")
+    mic.apagar()
+    mic.prender("s1")
+    listo.set()
+    assert esperar(lambda: mic.estado()["microfono"] == "escuchando")
+    assert creados == [1]
+    assert esperar(lambda: sum(not e.cerrada for e in entradas) == 1)
     mic.apagar()

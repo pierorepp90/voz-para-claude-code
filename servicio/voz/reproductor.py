@@ -23,17 +23,20 @@ class Reproductor:
         self._sigue = threading.Event()
         self._sigue.set()
         self._reproduciendo = False
+        self._escribio = False
         # quien quiera saber qué suena (el micrófono, para medir el eco); se llama con cada bloque escrito
         self.al_sonar: Callable[[np.ndarray, int], None] | None = None
 
     @property
     def sonando(self) -> bool:
-        return self._reproduciendo
+        """Sale sonido: ya se escribió algo de este texto y no está en pausa (armar la frase no es sonar)."""
+        return self._reproduciendo and self._escribio and self._sigue.is_set()
 
     @contextmanager
     def sesion(self, frecuencia: int):
         """Una sola salida de sonido para todo un texto. Al terminar espera a que suene todo; si la cortaron, aborta."""
         self._detener.clear()
+        self._escribio = False
         self._reproduciendo = True
         try:
             with self._abrir(frecuencia) as salida:
@@ -47,6 +50,7 @@ class Reproductor:
                         salida.stop()  # espera a que suene todo (sounddevice también lo hace al salir del with)
         finally:
             self._reproduciendo = False
+            self._escribio = False
 
     def reproducir(self, audio: np.ndarray, frecuencia: int) -> None:
         """Bloquea hasta terminar o hasta que se llame a detener(). En pausa, espera sin avanzar."""
@@ -91,6 +95,7 @@ class _Sesion:
             if len(audio):
                 bloque = np.ascontiguousarray(audio[i : i + self._paso], dtype=np.float32)
                 self._salida.write(bloque)
+                rep._escribio = True
                 if rep.al_sonar is not None:
                     try:
                         rep.al_sonar(bloque, self._frecuencia)

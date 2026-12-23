@@ -2,8 +2,10 @@
 de sherpa-onnx y la captura con sounddevice. Lo que se puede probar sin micrófono ni modelos vive en oido.py."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 import tarfile
 from pathlib import Path
 from typing import Callable
@@ -43,14 +45,31 @@ def asegurar_modelos(carpeta: Path, manifiesto: dict, bajar: Callable[[str, Path
     rutas = {papel: base / nombre for papel, nombre in mod["archivos"].items()}
     if not all(r.exists() for r in rutas.values()):
         paquete = carpeta / f"{mod['carpeta']}.tar.bz2"
-        bajar(mod["url"], paquete, mod["sha256"])
+        if not (paquete.exists() and _huella(paquete) == mod["sha256"]):
+            bajar(mod["url"], paquete, mod["sha256"])
+        # se descomprime aparte y recién completo toma su nombre: si se corta, no queda un modelo a medias
+        aparte = carpeta / f"{mod['carpeta']}.parte"
+        shutil.rmtree(aparte, ignore_errors=True)
         with tarfile.open(paquete, "r:bz2") as tar:
-            tar.extractall(carpeta, filter="data")
-        paquete.unlink(missing_ok=True)
-        faltan = [str(r.name) for r in rutas.values() if not r.exists()]
+            tar.extractall(aparte, filter="data")
+        armado = aparte / mod["carpeta"]
+        faltan = [nombre for nombre in mod["archivos"].values() if not (armado / nombre).exists()]
         if faltan:
+            shutil.rmtree(aparte, ignore_errors=True)
             raise FileNotFoundError(f"el modelo no trae {', '.join(faltan)}")
+        shutil.rmtree(base, ignore_errors=True)
+        os.replace(armado, base)
+        shutil.rmtree(aparte, ignore_errors=True)
+        paquete.unlink(missing_ok=True)
     return {"detector": vad, **rutas}
+
+
+def _huella(ruta: Path) -> str:
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        for trozo in iter(lambda: f.read(1 << 20), b""):
+            h.update(trozo)
+    return h.hexdigest()
 
 
 class DetectorSilero:

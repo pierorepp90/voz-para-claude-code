@@ -81,6 +81,9 @@ def _bajar(url: str, destino: Path, huella: str) -> None:
     Si se corta, lo bajado queda en .parte para retomar la próxima vez."""
     parte = destino.with_name(destino.name + ".parte")
     ya = parte.stat().st_size if parte.exists() else 0
+    if ya and _huella(parte) == huella:
+        os.replace(parte, destino)  # ya estaba entero (se cortó antes de ponerle el nombre)
+        return
     pedido = urllib.request.Request(url, headers={"Range": f"bytes={ya}-"} if ya else {})
     with urllib.request.urlopen(pedido, timeout=60) as r:
         modo = "ab" if ya and r.status == 206 else "wb"  # sin 206, el servidor manda todo de nuevo
