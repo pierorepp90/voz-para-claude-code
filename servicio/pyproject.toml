@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-piper = ["piper-tts", "sherpa-onnx"]
+piper = ["piper-tts"]
 
 [dependency-groups]
 dev = ["pytest"]

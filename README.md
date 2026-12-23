@@ -84,7 +84,7 @@ Las voces son de [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voi
 
 Para el micrófono:
 
-- El detector de voz es [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) y el que pasa la voz a texto es [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) de NVIDIA (CC BY 4.0), en la versión de [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0), que es lo que los hace andar. Se bajan la primera vez que prendés el micrófono, con su huella verificada.
+- El detector de voz es [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) y el que pasa la voz a texto es [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) de NVIDIA (CC BY 4.0), en la versión ONNX que publica el proyecto [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0). Los dos corren con [onnxruntime](https://github.com/microsoft/onnxruntime) (MIT), el mismo motor que usa la voz. Se bajan la primera vez que prendés el micrófono (unos 500 MB, que ocupan unos 670 MB), con su huella verificada.
 
 Además:
 

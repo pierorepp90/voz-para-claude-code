@@ -1,5 +1,6 @@
-"""Las piezas reales del micrófono: los modelos (bajados con huella), el detector de voz Silero, el reconocedor
-de sherpa-onnx y la captura con sounddevice. Lo que se puede probar sin micrófono ni modelos vive en oido.py."""
+"""Las piezas reales del micrófono: los modelos (bajados con huella), el detector de voz Silero y el reconocedor
+Parakeet, los dos en onnxruntime (ver reconocedor.py), y la captura con sounddevice. Lo que se puede probar sin
+micrófono ni modelos vive en oido.py."""
 from __future__ import annotations
 
 import hashlib
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
+
+from collections import deque
 
 from .eco import Eco
 from .oido import FRECUENCIA, Oido
@@ -72,69 +75,101 @@ def _huella(ruta: Path) -> str:
     return h.hexdigest()
 
 
-class DetectorSilero:
-    """Adapta sherpa_onnx.VoiceActivityDetector a lo que espera el oído: ventanas de 512 y frases enteras."""
+UMBRAL = 0.5  # probabilidad de voz para empezar una frase
+UMBRAL_BAJO = 0.35  # por debajo, cuenta como silencio dentro de la frase
+VOZ_MIN_S = 0.25
+FRASE_MAX_S = 60.0
+ANTES_S = 0.2  # lo que se guarda de antes de que arranque, para no comerse la primera sílaba
+DESPUES_S = 0.2
+CALLADO_PARA_HABLANDO_S = 0.25
 
-    def __init__(self, vad):
-        self.vad = vad
+
+class DetectorSilero:
+    """Corta frases: arranca cuando la probabilidad de voz pasa UMBRAL y la entrega a los SILENCIO_PARA_MANDAR_S
+    de silencio (o a los 60 s). <probabilidad> toma ventanas de 512 muestras a 16 kHz."""
+
+    def __init__(self, probabilidad: Callable[[np.ndarray], float]):
+        self.probabilidad = probabilidad
+        self.reiniciar()
+
+    def reiniciar(self) -> None:
+        if hasattr(self.probabilidad, "reiniciar"):
+            self.probabilidad.reiniciar()
         self._resto = np.zeros(0, dtype=np.float32)
+        self._antes: deque[np.ndarray] = deque(maxlen=max(1, round(ANTES_S * FRECUENCIA / VENTANA)))
+        self._frase: list[np.ndarray] = []
+        self._en_voz = False
+        self._callado = 0
+        self._voz = 0
+        self._listas: list[np.ndarray] = []
 
     def alimentar(self, muestras: np.ndarray) -> list[np.ndarray]:
         self._resto = np.concatenate([self._resto, np.asarray(muestras, dtype=np.float32).reshape(-1)])
         while len(self._resto) >= VENTANA:
-            self.vad.accept_waveform(self._resto[:VENTANA])
+            self._ventana(self._resto[:VENTANA])
             self._resto = self._resto[VENTANA:]
-        frases = []
-        while not self.vad.empty():
-            frases.append(np.asarray(self.vad.front.samples, dtype=np.float32))
-            self.vad.pop()
-        return frases
+        listas, self._listas = self._listas, []
+        return listas
+
+    def _ventana(self, ventana: np.ndarray) -> None:
+        p = float(self.probabilidad(ventana))
+        if not self._en_voz:
+            self._antes.append(ventana)
+            if p >= UMBRAL:
+                self._en_voz, self._frase, self._callado, self._voz = True, list(self._antes), 0, VENTANA
+                self._antes.clear()
+            return
+        self._frase.append(ventana)
+        if p >= UMBRAL_BAJO:
+            self._callado = 0
+            self._voz += VENTANA
+        else:
+            self._callado += VENTANA
+        if self._callado >= SILENCIO_PARA_MANDAR_S * FRECUENCIA:
+            self._terminar(recortar=True)
+        elif len(self._frase) * VENTANA >= FRASE_MAX_S * FRECUENCIA:
+            self._terminar(recortar=False)
+
+    def _terminar(self, recortar: bool) -> None:
+        audio = np.concatenate(self._frase)
+        if recortar:
+            audio = audio[: len(audio) - self._callado + int(DESPUES_S * FRECUENCIA)]
+        if self._voz >= VOZ_MIN_S * FRECUENCIA:
+            self._listas.append(audio)
+        self._en_voz, self._frase, self._callado, self._voz = False, [], 0, 0
 
     def hablando(self) -> bool:
-        return bool(self.vad.is_speech_detected())
+        return self._en_voz and self._callado < CALLADO_PARA_HABLANDO_S * FRECUENCIA
+
+
+class ProbabilidadSilero:
+    """Silero VAD v4 (16 kHz) en onnxruntime; guarda su estado entre ventanas."""
+
+    def __init__(self, ruta: Path):
+        from .reconocedor import sesion_onnx
+
+        self.sesion = sesion_onnx(ruta)
+        self.reiniciar()
 
     def reiniciar(self) -> None:
-        self.vad.reset()
-        self._resto = np.zeros(0, dtype=np.float32)
+        self.h = np.zeros((2, 1, 64), dtype=np.float32)
+        self.c = np.zeros((2, 1, 64), dtype=np.float32)
+
+    def __call__(self, ventana: np.ndarray) -> float:
+        p, self.h, self.c = self.sesion.run(None, {"x": ventana.reshape(1, -1).astype(np.float32), "h": self.h, "c": self.c})
+        return float(np.asarray(p).reshape(-1)[0])
 
 
 def crear_reconocedor(rutas: dict[str, Path], tipo: str) -> Callable[[np.ndarray], str]:
-    import sherpa_onnx
-
-    hilos = max(1, min(4, (os.cpu_count() or 2) // 2))
-    if tipo == "nemo_transducer":
-        rec = sherpa_onnx.OfflineRecognizer.from_transducer(
-            encoder=str(rutas["encoder"]), decoder=str(rutas["decoder"]), joiner=str(rutas["joiner"]),
-            tokens=str(rutas["tokens"]), num_threads=hilos, model_type="nemo_transducer",
-        )
-    elif tipo == "whisper":
-        rec = sherpa_onnx.OfflineRecognizer.from_whisper(
-            encoder=str(rutas["encoder"]), decoder=str(rutas["decoder"]), tokens=str(rutas["tokens"]),
-            language="es", task="transcribe", num_threads=hilos,
-        )
-    else:
+    if tipo != "nemo_transducer":
         raise ValueError(f"tipo de modelo desconocido: {tipo}")
+    from .reconocedor import cargar_parakeet
 
-    def reconocer(audio: np.ndarray) -> str:
-        flujo = rec.create_stream()
-        flujo.accept_waveform(FRECUENCIA, np.asarray(audio, dtype=np.float32))
-        rec.decode_stream(flujo)
-        return flujo.result.text.strip()
-
-    return reconocer
+    return cargar_parakeet(rutas)
 
 
 def crear_detector(ruta: Path) -> DetectorSilero:
-    import sherpa_onnx
-
-    config = sherpa_onnx.VadModelConfig()
-    config.silero_vad.model = str(ruta)
-    config.silero_vad.threshold = 0.5
-    config.silero_vad.min_silence_duration = SILENCIO_PARA_MANDAR_S
-    config.silero_vad.min_speech_duration = 0.25
-    config.silero_vad.max_speech_duration = 60
-    config.sample_rate = FRECUENCIA
-    return DetectorSilero(sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=90))
+    return DetectorSilero(ProbabilidadSilero(ruta))
 
 
 def crear_oido(carpeta: Path, locutor, eco: Eco | None = None) -> Oido:

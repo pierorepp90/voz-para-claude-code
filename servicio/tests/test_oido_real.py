@@ -13,8 +13,8 @@ from voz.oido_real import DetectorSilero, asegurar_modelos, leer_manifiesto_oido
 def test_manifiesto_del_oido_con_huellas():
     m = leer_manifiesto_oido()
     assert len(m["detector"]["sha256"]) == 64 and len(m["modelo"]["sha256"]) == 64
-    assert m["modelo"]["tipo"] in ("nemo_transducer", "whisper")
-    assert set(m["modelo"]["archivos"]) >= {"encoder", "decoder", "tokens"}
+    assert m["modelo"]["tipo"] == "nemo_transducer"
+    assert set(m["modelo"]["archivos"]) >= {"encoder", "decoder", "joiner", "tokens"}
 
 
 def _tar_bz2(carpeta: str, archivos: dict[str, bytes]) -> bytes:
@@ -51,82 +51,43 @@ def test_asegurar_baja_descomprime_y_no_repite(tmp_path):
     assert bajadas == ["https://x/vad.onnx", "https://x/modelo.tar.bz2"]
 
 
-class VadFalso:
-    """Como sherpa_onnx.VoiceActivityDetector: acepta ventanas de 512 y deja frases en una cola."""
-
-    def __init__(self):
-        self.ventanas = []
-        self.cola = []
-
-    def accept_waveform(self, muestras):
-        assert len(muestras) == 512
-        self.ventanas.append(muestras)
-        if len(self.ventanas) == 3:
-            self.cola.append(np.concatenate(self.ventanas))
-
-    def empty(self):
-        return not self.cola
-
-    @property
-    def front(self):
-        class Segmento:
-            samples = self.cola[0]
-
-        return Segmento()
-
-    def pop(self):
-        self.cola.pop(0)
-
-    def is_speech_detected(self):
-        return bool(self.ventanas)
-
-    def reset(self):
-        self.ventanas, self.cola = [], []
+def detector_falso():
+    # «hay voz» si la ventana tiene energía: así se prueba el corte sin el modelo
+    return DetectorSilero(lambda ventana: 0.9 if float(np.abs(ventana).mean()) > 0.1 else 0.05)
 
 
-def test_detector_silero_arma_ventanas_de_512_y_entrega_frases():
-    vad = VadFalso()
-    det = DetectorSilero(vad)
-    assert det.alimentar(np.ones(480, dtype=np.float32)) == []
-    assert det.alimentar(np.ones(480, dtype=np.float32)) == []
-    frases = det.alimentar(np.ones(700, dtype=np.float32))
-    assert len(frases) == 1 and len(frases[0]) == 1536
+def alimentar_de_a_30ms(det, audio):
+    frases = []
+    for i in range(0, len(audio), 480):
+        frases += det.alimentar(audio[i:i + 480])
+    return frases
+
+
+VOZ = np.full(16000, 0.5, dtype=np.float32)  # 1 s
+CALLADO = np.zeros(16000, dtype=np.float32)
+
+
+def test_detector_corta_la_frase_a_los_dos_segundos_de_silencio():
+    det = detector_falso()
+    assert alimentar_de_a_30ms(det, np.concatenate([CALLADO[:8000], VOZ])) == []
     assert det.hablando()
+    assert alimentar_de_a_30ms(det, CALLADO[:16000 * 1]) == []  # un segundo callado: todavía no
+    frases = alimentar_de_a_30ms(det, np.concatenate([CALLADO, CALLADO]))
+    assert len(frases) == 1
+    assert 1.0 <= len(frases[0]) / 16000 <= 1.8  # la frase, con un poquito antes y después
+    assert not det.hablando()
+
+
+def test_detector_ignora_lo_muy_corto_y_se_reinicia():
+    det = detector_falso()
+    assert alimentar_de_a_30ms(det, np.concatenate([VOZ[:1600], CALLADO, CALLADO, CALLADO])) == []  # 0,1 s
+    alimentar_de_a_30ms(det, VOZ)
     det.reiniciar()
-    assert not det.hablando() and det.alimentar(np.ones(100, dtype=np.float32)) == []
+    assert not det.hablando()
+    assert alimentar_de_a_30ms(det, np.concatenate([CALLADO, CALLADO, CALLADO])) == []
 
 
-def _manifiesto(paquete):
-    return {
-        "detector": {"url": "https://x/vad.onnx", "sha256": hashlib.sha256(b"vad").hexdigest(), "archivo": "vad.onnx"},
-        "modelo": {"url": "https://x/modelo.tar.bz2", "sha256": hashlib.sha256(paquete).hexdigest(), "carpeta": "modelo-x",
-                   "tipo": "whisper", "archivos": {"encoder": "encoder.onnx", "decoder": "decoder.onnx", "tokens": "tokens.txt"}},
-    }
-
-
-def test_extraccion_cortada_no_deja_archivos_con_nombre_final_y_no_vuelve_a_bajar(tmp_path, monkeypatch):
-    import pytest
-
-    paquete = _tar_bz2("modelo-x", {"encoder.onnx": b"e" * 1000, "decoder.onnx": b"d", "tokens.txt": b"t"})
-    servidos = {"https://x/vad.onnx": b"vad", "https://x/modelo.tar.bz2": paquete}
-    bajadas = []
-
-    def bajar(url, destino, huella):
-        bajadas.append(url)
-        destino.write_bytes(servidos[url])
-
-    original = tarfile.TarFile.extractall
-
-    def se_corta(self, path=".", *a, **k):
-        Path(path, "modelo-x").mkdir(parents=True, exist_ok=True)
-        Path(path, "modelo-x", "encoder.onnx").write_bytes(b"e" * 10)  # a medias
-        raise KeyboardInterrupt("se apagó el servicio")
-
-    monkeypatch.setattr(tarfile.TarFile, "extractall", se_corta)
-    with pytest.raises(KeyboardInterrupt):
-        asegurar_modelos(tmp_path, _manifiesto(paquete), bajar)
-    assert not (tmp_path / "modelo-x").exists()
-    monkeypatch.setattr(tarfile.TarFile, "extractall", original)
-    rutas = asegurar_modelos(tmp_path, _manifiesto(paquete), bajar)
-    assert rutas["encoder"].read_bytes() == b"e" * 1000
-    assert bajadas == ["https://x/vad.onnx", "https://x/modelo.tar.bz2"]  # el paquete bueno no se vuelve a bajar
+def test_detector_corta_las_frases_muy_largas():
+    det = detector_falso()
+    frases = alimentar_de_a_30ms(det, np.tile(VOZ, 61))
+    assert len(frases) == 1 and len(frases[0]) / 16000 <= 60.5

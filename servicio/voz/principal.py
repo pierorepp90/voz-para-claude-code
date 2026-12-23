@@ -189,7 +189,7 @@ def main() -> int:
 
 
 def _armar_microfono(locutor: Locutor, reproductor: Reproductor) -> Microfono:
-    """El micrófono real: sherpa-onnx y sounddevice se cargan recién al prenderlo por primera vez."""
+    """El micrófono real: los modelos y sounddevice se cargan recién al prenderlo por primera vez."""
 
     def crear():
         from .oido_real import crear_oido
