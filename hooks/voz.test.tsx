@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { INSTRUCCION, INSTRUCCION_MEDIO, INSTRUCCION_TODO } from './instruccion'
+import { ANCHO_DETALLE, ANCHO_VOZ } from './voz'
 
 const DATOS = 'C:/datos'
 const AREA = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} }
@@ -728,4 +729,14 @@ test('voz_que_no_se_pudo_bajar_vuelve_a_la_anterior_y_avisa', async ($, on) => {
   expect(texto).toContain('No se pudo bajar la voz Claude (México)')
   expect(texto).toContain('sin internet')
   expect(m.pedidos.some(p => p.url.endsWith('/voz') && JSON.parse(p.body).voz === 'claude')).toBe(false)
+})
+
+test('desplegables_de_ancho_fijo', async ($, on) => {
+  mundo(on)
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  expect((await ui.find({ type: 'Box', key: 'ancho-detalle' }))?.props.width).toBe(ANCHO_DETALLE)
+  expect((await ui.find({ type: 'Box', key: 'ancho-voz' }))?.props.width).toBe(ANCHO_VOZ)
+  expect(await ui.find({ type: 'Select', key: 'detalle' })).toBeTruthy()
+  await ui.unmount()
 })

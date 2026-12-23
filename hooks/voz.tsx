@@ -72,6 +72,10 @@ const AVISOS: Record<string, string> = {
   agent_needs_input: 'Claude te necesita.',
 }
 
+/** Ancho de cada desplegable, en caracteres (rótulo incluido): sin esto, ocupan todo lo que sobra de la fila. */
+export const ANCHO_DETALLE = 18
+export const ANCHO_VOZ = 26
+
 const ICONO: Record<VozEstado, string> = { prendida: '🔊', apagada: '🔇', preparando: '⏳', error: '⚠️' }
 
 const RECARGAR = 'Recargá VS Code para verlo (Ctrl+Shift+P › Developer: Reload Window).'
@@ -462,6 +466,7 @@ export const register: Register = on => {
     const mic = await read($, microfono)
     return (
       <Box justifyContent="flex-end" gap={1}>
+        <Box key="ancho-detalle" width={ANCHO_DETALLE}>
         <Select
           key="detalle"
           label="Detalle"
@@ -471,6 +476,8 @@ export const register: Register = on => {
             if (NIVELES.includes(valor as VozNivel)) await elegirNivel($, valor as VozNivel)
           }}
         />
+        </Box>
+        <Box key="ancho-voz" width={ANCHO_VOZ}>
         <Select
           key="elegir-voz"
           label="Voz"
@@ -480,6 +487,7 @@ export const register: Register = on => {
             await elegirVoz($, valor)
           }}
         />
+        </Box>
         <Button
           key="voz"
           plain

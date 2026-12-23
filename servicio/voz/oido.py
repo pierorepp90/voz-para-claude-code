@@ -47,6 +47,14 @@ INGLES = {
     "wanna", "gonna", "never", "really", "other", "than", "way", "put", "my", "your", "we", "they", "he", "she",
     "one", "two", "three", "four", "five", "hundred", "thousand", "because", "about", "there", "here", "so", "just",
 }
+LLAMADO_S = 8.0  # tras decir «Claude» solo, la frase siguiente vale sin repetirlo
+# Sólo se manda lo que empieza con «Claude» (como lo suele escribir el reconocedor, con o sin un «che» delante):
+# así no se cuelan conversaciones de la habitación ni frases que el reconocedor inventa con ruido.
+PALABRA_CLAVE = re.compile(
+    r"^\s*(?:(?:che|oye|oy|ey|hey|hola|ok|okey)[\s,.!¡]+)?"
+    r"(?:claude|claud|claudi|clod|clode|clot|cloud|klaud|klod|clau)(?![\wáéíóúñ])[\s,.:;!¡?-]*",
+    re.IGNORECASE,
+)
 MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "mm", "mmm", "hm", "hmm", "ah", "uh", "este", "o", "sea", "aja", "ajá"}
 
 
@@ -62,6 +70,12 @@ def _parece_ingles(texto: str) -> bool:
     palabras = re.findall(r"[a-z']+", texto.lower())
     ingles = sum(p in INGLES for p in palabras)
     return ingles > 0 and ingles > sum(p in CASTELLANO for p in palabras)
+
+
+def palabra_clave(texto: str) -> str | None:
+    """Lo que sigue a «Claude» al principio de la frase ("" si se dijo sólo eso), o None si no empieza así."""
+    m = PALABRA_CLAVE.match(str(texto or ""))
+    return None if m is None else texto[m.end():].strip()
 
 
 def filtrar(texto: str, dichos: list[str]) -> str | None:
@@ -105,6 +119,7 @@ class Oido:
         self.ambiente = 0.005
         self._candado = threading.Lock()
         self._pendientes: dict[str, list[tuple[float, str]]] = {}
+        self._llamado_hasta = 0.0
         self._dichos: deque[tuple[float, str]] = deque()
         # (hora, energía cada 20 ms): lo que se escribió al parlante y lo que entró por el micrófono
         self._salida: list[tuple[float, float]] = []
@@ -216,6 +231,18 @@ class Oido:
         except Exception:
             log.exception("no se pudo pasar a texto")
             return
+        resto = palabra_clave(texto)
+        if resto == "":
+            self._llamado_hasta = self.ahora() + LLAMADO_S
+            log.info("me llamaron: la frase siguiente va sin «Claude»")
+            return
+        if resto is None:
+            if self.ahora() > self._llamado_hasta:
+                log.info("descarté una frase de %d palabras: no empieza con «Claude» (pico %.3f)", len(_palabras(texto)), pico)
+                return
+            resto = texto
+        self._llamado_hasta = 0.0
+        texto = resto
         listo = filtrar(texto, self._dichos_recientes())
         if listo is None:
             log.info("descarté una frase de %d palabras: ruido, eco o no parece castellano (pico %.3f)", len(_palabras(texto)), pico)

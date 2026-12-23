@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from voz.eco import Eco
-from voz.oido import Microfono, Oido, filtrar
+from voz.oido import Microfono, Oido, filtrar, palabra_clave
 
 CUADRO = 480  # 30 ms a 16 kHz
 VOZ = np.full(CUADRO, 0.5, dtype=np.float32)
@@ -77,7 +77,7 @@ class Reloj:
         return self.t
 
 
-def oido(textos=("corré las pruebas de nuevo",), modo=None):
+def oido(textos=("Claude, corré las pruebas de nuevo",), modo=None):
     reloj = Reloj()
     textos = list(textos)
     locutor = LocutorFalso()
@@ -337,8 +337,34 @@ def test_filtra_frases_en_ingles():
 
 
 def test_descarta_una_frase_demasiado_baja():
-    o, _, _ = oido(textos=("corré las pruebas de nuevo", "corré las pruebas de nuevo"))
+    o, _, _ = oido(textos=("Claude, corré las pruebas de nuevo", "Claude, corré las pruebas de nuevo"))
     o._guardar(np.full(4800, 0.003, dtype=np.float32))  # un micrófono casi mudo: lo que salga es inventado
     assert o.retirar("s1") == []
     o._guardar(np.full(4800, 0.3, dtype=np.float32))
     assert o.retirar("s1") == ["corré las pruebas de nuevo"]
+
+
+def test_palabra_clave_al_principio():
+    assert palabra_clave("Claude, corré las pruebas") == "corré las pruebas"
+    assert palabra_clave("cloud corré las pruebas") == "corré las pruebas"
+    assert palabra_clave("Che Claude: publicalo") == "publicalo"
+    assert palabra_clave("Oye, Claude. ¿Qué hiciste?") == "¿Qué hiciste?"
+    assert palabra_clave("Claude.") == ""  # sola: lo que sigue es para Claude
+    assert palabra_clave("corré las pruebas") is None
+    assert palabra_clave("le dije a Claude que corra las pruebas") is None
+
+
+def test_sin_la_palabra_clave_no_se_manda():
+    o, _, reloj = oido(textos=("corré las pruebas de nuevo",))
+    hablar(o, reloj)
+    assert o.retirar("s1") == []
+
+
+def test_claude_sola_y_despues_la_frase():
+    o, _, reloj = oido(textos=("Claude.", "corré las pruebas de nuevo", "y publicalo después"))
+    hablar(o, reloj)
+    hablar(o, reloj)
+    assert o.retirar("s1") == ["corré las pruebas de nuevo"]
+    reloj.t += 20  # pasado el rato, hay que volver a llamarlo
+    hablar(o, reloj)
+    assert o.retirar("s1") == []
