@@ -186,3 +186,19 @@ def test_microfono_que_no_abre_muestra_error():
     mic.prender("s1")
     assert esperar(lambda: mic.estado()["microfono"] == "error")
     assert "micrófono" in mic.estado()["microfono_detalle"]
+
+
+def test_microfono_mudo_avisa_y_se_arregla_solo():
+    # en Mac, sin permiso, el micrófono abre bien pero manda ceros: eso tiene que verse
+    entradas = []
+    mic = Microfono(lambda: oido()[0], abrir_entrada=lambda cb: entradas.append(EntradaFalsa(cb)) or entradas[-1],
+                    marcar_activa=lambda s: None, sonando=lambda: False)
+    mic.prender("s1")
+    assert esperar(lambda: mic.estado()["microfono"] == "escuchando")
+    for _ in range(101):  # 3 s de ceros exactos
+        entradas[0].al_recibir(SILENCIO)
+    assert esperar(lambda: mic.estado()["microfono"] == "error")
+    assert "permiso" in mic.estado()["microfono_detalle"]
+    entradas[0].al_recibir(np.full(CUADRO, 0.001, dtype=np.float32))
+    assert esperar(lambda: mic.estado()["microfono"] == "escuchando")
+    mic.apagar()

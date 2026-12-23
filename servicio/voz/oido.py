@@ -157,6 +157,14 @@ class Oido:
             return self._pendientes.pop(sesion, [])
 
 
+MUDO_S = 3.0  # tanto tiempo de ceros exactos es un micrófono que no manda sonido (en Mac, sin permiso)
+MUDO = (
+    "no llega sonido del micrófono: fijate que no esté silenciado. En Mac, dale permiso de Micrófono a la "
+    "aplicación desde la que usás Claude Code (Ajustes del Sistema › Privacidad y seguridad › Micrófono) "
+    "y apagá y prendé el micrófono"
+)
+
+
 class Microfono:
     """Prende y apaga la escucha. Preparar el oído (bajar y cargar los modelos) corre en segundo plano."""
 
@@ -217,6 +225,7 @@ class Microfono:
                 oido.prendido = True
                 self._estado, self._detalle = "escuchando", ""
             log.info("micrófono prendido")
+            ceros = 0.0  # segundos de ceros exactos seguidos; un micrófono de verdad siempre tiene algo de ruido
             while True:
                 with self._candado:
                     if vuelta != self._vuelta:
@@ -225,6 +234,19 @@ class Microfono:
                     cuadro = cuadros.get(timeout=0.5)
                 except queue.Empty:
                     continue
+                if not np.any(cuadro):
+                    ceros += len(cuadro) / oido.frecuencia
+                    if ceros >= MUDO_S:
+                        with self._candado:
+                            if vuelta == self._vuelta and self._estado == "escuchando":
+                                self._estado, self._detalle = "error", MUDO
+                                log.warning("el micrófono no manda sonido")
+                else:
+                    if ceros >= MUDO_S:
+                        with self._candado:
+                            if vuelta == self._vuelta and self._estado == "error":
+                                self._estado, self._detalle = "escuchando", ""
+                    ceros = 0.0
                 oido.alimentar(cuadro, self._sonando())
         except Exception as e:
             log.exception("no se pudo prender el micrófono")

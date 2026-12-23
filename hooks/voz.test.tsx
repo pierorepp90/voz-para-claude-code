@@ -581,6 +581,6 @@ test('apagar_la_voz_con_el_microfono_prendido_no_apaga_el_servicio', async ($, o
   expect(texto).toContain('La voz está apagada')
   expect(texto).toContain('El micrófono sigue escuchando')
   expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(false)
-  expect(await comando($, 'no-escuchar')).toContain('micrófono')
+  expect(await comando($, 'no escuchar')).toContain('micrófono')
   expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(true)
 })

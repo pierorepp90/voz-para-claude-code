@@ -358,6 +358,7 @@ export const register: Register = on => {
         await prenderMicrofono($)
         return { text: 'Listo: el micrófono queda escuchando. Hablá y, cuando hagas una pausa de dos segundos, lo mando como si lo hubieras escrito. Para apagarlo: /voz no-escuchar.' }
       case 'no-escuchar':
+      case 'no escuchar':
         await apagarMicrofono($)
         return { text: 'Listo: el micrófono queda apagado.' }
       case 'sin-recuadro':
