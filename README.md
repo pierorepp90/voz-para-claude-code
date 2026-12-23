@@ -45,7 +45,7 @@ Para que te lleguen las versiones nuevas sin hacer nada, prendé las actualizaci
 - `/voz resumen`, `/voz medio` y `/voz todo` eligen cuánto lee, como el desplegable Detalle.
 - `/voz voz <nombre>` elige la voz (por ejemplo `/voz voz davefx`); `/voz voz` lista las que hay.
 - `/voz escuchar` y `/voz no escuchar` prenden y apagan el micrófono, como el 🎙️. Apagar la voz no apaga el micrófono, ni al revés.
-- `/voz sin-recuadro` (sólo en Visual Studio Code) saca el recuadro «From the voz plugin» que la extensión dibuja alrededor de los botones. Para eso agrega una regla de estilo a los archivos de la extensión de Claude Code, y la vuelve a poner sola después de cada actualización. Hay que recargar la ventana para verlo (Ctrl+Shift+P › Developer: Reload Window). `/voz con-recuadro` lo deja como estaba.
+- En Visual Studio Code, la voz saca de entrada el recuadro «From the voz plugin» que la extensión dibuja alrededor de los botones. Para eso agrega una regla de estilo a los archivos de la extensión de Claude Code, y la vuelve a poner sola después de cada actualización. La primera vez, y después de cada actualización de la extensión, hay que recargar la ventana para verlo (Ctrl+Shift+P › Developer: Reload Window). `/voz con-recuadro` lo deja como estaba y `/voz sin-recuadro` lo vuelve a sacar.
 
 **Las teclas** (andan desde cualquier programa):
 

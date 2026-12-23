@@ -76,7 +76,7 @@ const ICONO: Record<VozEstado, string> = { prendida: '🔊', apagada: '🔇', pr
 
 const RECARGAR = 'Recargá VS Code para verlo (Ctrl+Shift+P › Developer: Reload Window).'
 
-/** Si la persona lo pidió, vuelve a esconder el recuadro en las hojas de VS Code que no lo tengan (actualizaciones). */
+/** Salvo que la persona lo quiera, vuelve a esconder el recuadro en las hojas de VS Code que no lo tengan (actualizaciones). */
 async function cuidarRecuadro($: $): Promise<void> {
   try {
     if (await quiereSinRecuadro($)) await aplicarRecuadro($, true)
@@ -247,14 +247,54 @@ async function mandarEscuchado($: $, turno: Turno): Promise<void> {
   }
 }
 
+/** Lo que sabe el plugin de esta sesión: si hay una persona y si ya se puso en marcha. */
+type Sesion = { interactiva: boolean; enMarcha: boolean }
+
+/** Carga lo guardado y arranca los relojes, una sola vez. Lo llama el arranque de la sesión y, por si VS Code
+ *  retoma la conversación sin avisar que arrancó, también el panel la primera vez que se dibuja. */
+async function ponerEnMarcha($: $, sesion: Sesion, turno: Turno): Promise<void> {
+  if (sesion.enMarcha || !sesion.interactiva) return
+  sesion.enMarcha = true
+  try {
+    await importarSilenciados($)
+    const guardado = await leerNivel($)
+    await update($, nivel, () => guardado)
+    const lista = await leerVoces($)
+    await update($, voces, () => lista)
+    const elegida = await leerVoz($)
+    await update($, vozElegida, () => elegida)
+    await refrescar($)
+    $.clock.every(5000, () => {
+      refrescar($).catch(() => {})
+    })
+    $.clock.every(1000, () => {
+      mandarEscuchado($, turno)
+    })
+    $.clock.after(0, () => {
+      cuidarRecuadro($)
+    })
+    $.clock.every(CADA_MS, () => {
+      cuidarRecuadro($)
+    })
+    if ((await leerPreferencia($)) === 'prendida' || (await leerMicrofono($)) === 'prendido') {
+      $.clock.after(0, () => {
+        asegurarServicio($).then(() => refrescar($), () => {})
+      })
+    }
+  } catch {
+    // la voz no molesta al arrancar
+  }
+}
+
 export const register: Register = on => {
   let cwd: string | undefined
-  let interactiva = true
+  const sesion: Sesion = { interactiva: true, enMarcha: false }
   const turno: Turno = { trabajando: false, mandando: false }
+
 
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
-    interactiva = e.isInteractive !== false
+    sesion.interactiva = e.isInteractive !== false
     try {
       await $.command.register({
         name: 'voz',
@@ -262,32 +302,7 @@ export const register: Register = on => {
         argumentHint: '[resumen | medio | todo | voz <nombre> | escuchar | no-escuchar | silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
         immediate: true,
       })
-      if (!interactiva) return next(e)
-      await importarSilenciados($)
-      const guardado = await leerNivel($)
-      await update($, nivel, () => guardado)
-      const lista = await leerVoces($)
-      await update($, voces, () => lista)
-      const elegida = await leerVoz($)
-      await update($, vozElegida, () => elegida)
-      await refrescar($)
-      $.clock.every(5000, () => {
-        refrescar($).catch(() => {})
-      })
-      $.clock.every(1000, () => {
-        mandarEscuchado($, turno)
-      })
-      $.clock.after(0, () => {
-        cuidarRecuadro($)
-      })
-      $.clock.every(CADA_MS, () => {
-        cuidarRecuadro($)
-      })
-      if ((await leerPreferencia($)) === 'prendida' || (await leerMicrofono($)) === 'prendido') {
-        $.clock.after(0, () => {
-          asegurarServicio($).then(() => refrescar($), () => {})
-        })
-      }
+      await ponerEnMarcha($, sesion, turno)
     } catch {
       // la voz no molesta al arrancar
     }
@@ -301,11 +316,11 @@ export const register: Register = on => {
       if (!e.agent_id) turno.trabajando = true
       // con el micrófono prendido, lo que digas va a la conversación donde escribiste último, hable o no la voz
       let marcada = false
-      if (interactiva && !e.agent_id && (await leerMicrofono($)) === 'prendido') {
+      if (sesion.interactiva && !e.agent_id && (await leerMicrofono($)) === 'prendido') {
         await marcarActiva($, e.session_id)
         marcada = true
       }
-      if (!interactiva || e.agent_id || (await estaSilenciado($, e.cwd)) || (await leerPreferencia($)) === 'apagada') return r
+      if (!sesion.interactiva || e.agent_id || (await estaSilenciado($, e.cwd)) || (await leerPreferencia($)) === 'apagada') return r
       const servicio = await asegurarServicio($)
       if (servicio === 'prendida' && !marcada) await marcarActiva($, e.session_id)
       if (servicio !== 'prendida' && servicio !== 'lanzada') return r
@@ -318,7 +333,7 @@ export const register: Register = on => {
   on('classic.Stop', async ($, e, next) => {
     if (!e.agent_id) turno.trabajando = false
     try {
-      if (interactiva && !e.agent_id && !e.stop_hook_active && !(await estaSilenciado($, e.cwd)) && (await leerPreferencia($)) === 'prendida') {
+      if (sesion.interactiva && !e.agent_id && !e.stop_hook_active && !(await estaSilenciado($, e.cwd)) && (await leerPreferencia($)) === 'prendida') {
         const n = await leerNivel($)
         // en «todo» la respuesta ya se leyó entera paso por paso
         if (n !== 'todo') {
@@ -342,7 +357,7 @@ export const register: Register = on => {
       leido = true
       try {
         const t = textoDetalle(texto)
-        if (!t || !interactiva || e.agentId) return
+        if (!t || !sesion.interactiva || e.agentId) return
         if ((await leerNivel($)) !== 'todo' || (await leerPreferencia($)) === 'apagada' || (await estaSilenciado($, cwd))) return
         await decir($, t)
       } catch {
@@ -360,7 +375,7 @@ export const register: Register = on => {
   // después de /clear la conversación cambia de id: lo que digas tiene que ir a la nueva
   on('classic.SessionStart', async ($, e, next) => {
     try {
-      if (interactiva && e.source === 'clear' && (await leerMicrofono($)) === 'prendido') await marcarActiva($, e.session_id)
+      if (sesion.interactiva && e.source === 'clear' && (await leerMicrofono($)) === 'prendido') await marcarActiva($, e.session_id)
     } catch {
       // sigue como estaba
     }
@@ -370,7 +385,7 @@ export const register: Register = on => {
   on('classic.Notification', async ($, e, next) => {
     try {
       const frase = AVISOS[e.notification_type]
-      if (interactiva && frase && !e.agent_id && !(await estaSilenciado($, e.cwd)) && (await leerPreferencia($)) === 'prendida') await decir($, frase)
+      if (sesion.interactiva && frase && !e.agent_id && !(await estaSilenciado($, e.cwd)) && (await leerPreferencia($)) === 'prendida') await decir($, frase)
     } catch {
       // nada que decir
     }
@@ -431,6 +446,11 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
+    if (!sesion.enMarcha) {
+      $.clock.after(0, () => {
+        ponerEnMarcha($, sesion, turno)
+      })
+    }
     const { Box, Button, Select } = $.ui.resolve(e)
     const actual = await read($, estado)
     const elegido = await read($, nivel)

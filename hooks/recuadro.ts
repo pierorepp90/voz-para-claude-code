@@ -1,6 +1,6 @@
 // VS Code dibuja un recuadro con «From the voz plugin» alrededor de lo que pone cada plugin, y ningún plugin
-// lo puede sacar. Quien lo pide (/voz sin-recuadro) recibe una regla de estilo agregada a las hojas de la
-// extensión de Claude Code que esconde ese recuadro sólo para la voz. Como cada actualización de la extensión
+// lo puede sacar. Salvo que la persona lo quiera (/voz con-recuadro), se agrega una regla de estilo a las hojas de
+// la extensión de Claude Code que esconde ese recuadro sólo para la voz. Como cada actualización de la extensión
 // trae hojas nuevas, se vuelve a aplicar al arrancar y cada diez minutos.
 import type { EngineInterface } from 'claude-code'
 
@@ -24,8 +24,9 @@ const CLAVE = 'sinRecuadro'
 const EDITORES = ['.vscode', '.vscode-insiders']
 const HOJAS = ['index.css', 'newLook.css']
 
+/** De entrada sin recuadro; sólo queda si la persona lo pidió (/voz con-recuadro). */
 export async function quiereSinRecuadro($: $): Promise<boolean> {
-  return (await $.store.get(CLAVE)) === true
+  return (await $.store.get(CLAVE)) !== false
 }
 
 export async function guardarSinRecuadro($: $, si: boolean): Promise<void> {

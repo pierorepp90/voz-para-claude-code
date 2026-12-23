@@ -340,11 +340,31 @@ test('sin_recuadro_parcha_solo_claude_code', async ($, on) => {
   expect(parchadas(m).sort()).toEqual(['anthropic.claude-code-2.1.353-win32-x64/webview/index.css', 'anthropic.claude-code-2.1.353-win32-x64/webview/newLook.css'])
 })
 
-test('sin_pedirlo_no_toca_vscode', async ($, on) => {
+test('de_entrada_esconde_el_recuadro', async ($, on) => {
   const m = mundo(on, { hojas: HOJAS() })
   await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
   await m.reloj.settle()
+  expect(parchadas(m).length).toBe(2)
+})
+
+test('con_recuadro_pedido_no_toca_vscode', async ($, on) => {
+  const m = mundo(on, { store: { sinRecuadro: false }, hojas: HOJAS() })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.settle()
   expect(m.escritos.filter(w => w.path.includes('/.vscode'))).toEqual([])
+})
+
+test('sin_arranque_el_panel_pone_todo_en_marcha', async ($, on) => {
+  // VS Code puede retomar la conversación sin avisarle al plugin que arrancó: el panel se encarga
+  const m = mundo(on, { store: { nivel: 'todo', microfono: 'prendido' }, estadoExtra: { microfono: 'apagado' }, hojas: HOJAS() })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  await m.reloj.settle()
+  await m.reloj.advance(5000)
+  await m.reloj.settle()
+  expect((await ui.find({ type: 'Select', key: 'detalle' }))?.props.value).toBe('todo')
+  expect(pedidosMicrofono(m)).toContainEqual({ prendido: true, sesion: 's1' })
+  expect(parchadas(m).length).toBe(2)
+  await ui.unmount()
 })
 
 test('sin_recuadro_no_parcha_dos_veces_y_alcanza_versiones_nuevas', async ($, on) => {
