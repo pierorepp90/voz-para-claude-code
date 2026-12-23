@@ -15,6 +15,7 @@ from .motores import crear_motor
 from .motores.base import carpeta_modelos
 from .reproductor import Reproductor
 from .servidor import crear_servidor
+from .oido import Microfono
 from .voces import CambioDeVoz, Voces, leer_manifiesto
 
 CARPETA_VOZ = Path(__file__).resolve().parents[1]  # servicio/: config.toml por defecto; en el plugin mandan las VOZ_*
@@ -47,6 +48,28 @@ def escucha_andando(escucha, espera: float = 0.3) -> bool:
         return False
 
 
+class _MicrofonoDiferido:
+    """El servidor se crea antes que el locutor (para avisar enseguida si el puerto está ocupado); el micrófono,
+    después. Mientras tanto, esto le pasa los pedidos al que haya."""
+
+    def __init__(self):
+        self.real: Microfono | None = None
+
+    def prender(self, sesion: str) -> None:
+        if self.real:
+            self.real.prender(sesion)
+
+    def apagar(self) -> None:
+        if self.real:
+            self.real.apagar()
+
+    def retirar(self, sesion: str) -> list[str]:
+        return self.real.retirar(sesion) if self.real else []
+
+    def estado(self) -> dict:
+        return self.real.estado() if self.real else {"microfono": "apagado", "microfono_detalle": "", "audio": "desconocido"}
+
+
 def main() -> int:
     logging.basicConfig(
         filename=os.environ.get("VOZ_REGISTRO") or CARPETA_VOZ / "registro.txt",
@@ -64,6 +87,7 @@ def main() -> int:
     cola = Cola()
     apagando = threading.Event()
     teclas_ok = {"valor": True}  # en Mac, sin permiso de Accesibilidad las teclas no se registran
+    microfono = _MicrofonoDiferido()
 
     try:
         servidor = crear_servidor(
@@ -72,7 +96,8 @@ def main() -> int:
             marcar_activa=lambda sesion: locutor.marcar_activa(sesion),
             teclas=lambda: teclas_ok["valor"],
             elegir_voz=lambda voz: cambio.pedir(voz),
-            estado_extra=lambda: cambio.estado(),
+            estado_extra=lambda: {**cambio.estado(), **microfono.estado()},
+            microfono=microfono,
         )
     except OSError as e:
         log.error("el puerto %s está ocupado (¿la voz ya está prendida?): %s", puerto, e)
@@ -97,9 +122,10 @@ def main() -> int:
         log.exception("no se pudo cargar el motor")
         servidor.server_close()
         return 1
+    reproductor = Reproductor()
     locutor = Locutor(
         motor,
-        Reproductor(),
+        reproductor,
         cola,
         pausa_frase=leer_pausa(config, "pausa_frase_ms", 250),
         pausa_parrafo=leer_pausa(config, "pausa_parrafo_ms", 400),
@@ -114,6 +140,7 @@ def main() -> int:
 
     threading.Thread(target=trabajar, daemon=True).start()
     cambio = CambioDeVoz(voces, locutor, lambda o: crear_motor(config["motor"], o), actual=inicial)
+    microfono.real = _armar_microfono(locutor, reproductor)
     if elegida != inicial:
         cambio.pedir(elegida)
 
@@ -158,6 +185,39 @@ def main() -> int:
         servidor.server_close()
         log.info("voz apagada")
     return 0
+
+
+def _armar_microfono(locutor: Locutor, reproductor: Reproductor) -> Microfono:
+    """El micrófono real: sherpa-onnx y sounddevice se cargan recién al prenderlo por primera vez."""
+
+    def crear():
+        from .oido_real import crear_oido
+
+        return crear_oido(carpeta_modelos("oido"), locutor)
+
+    def abrir(recibir):
+        from .oido_real import abrir_microfono
+
+        return abrir_microfono(recibir)
+
+    mic = Microfono(crear, abrir, locutor.marcar_activa, lambda: reproductor.sonando)
+
+    def escuchando():
+        return mic.oido if mic.oido is not None and mic.oido.prendido else None
+
+    def al_decir(texto: str) -> None:
+        oido = escuchando()
+        if oido:
+            oido.anotar_dicho(texto)
+
+    def al_sonar(audio, frecuencia: int) -> None:
+        oido = escuchando()
+        if oido:
+            oido.anotar_salida(audio, frecuencia)
+
+    locutor.al_decir = al_decir
+    reproductor.al_sonar = al_sonar
+    return mic
 
 
 if __name__ == "__main__":

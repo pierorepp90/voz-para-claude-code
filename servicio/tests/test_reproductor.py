@@ -119,3 +119,15 @@ def test_cortada_aborta_y_no_espera():
     assert resultado["primera"] is False
     assert salida.abortada
     assert not salida.detenida_bien
+
+
+def test_avisa_lo_que_suena_y_si_esta_sonando():
+    rep, _ = reproductor_falso()
+    avisos = []
+    estados = []
+    rep.al_sonar = lambda audio, frecuencia: (avisos.append((len(audio), frecuencia)), estados.append(rep.sonando))
+    assert rep.sonando is False
+    rep.reproducir(np.zeros(250, dtype=np.float32), 1000)
+    assert avisos == [(100, 1000), (100, 1000), (50, 1000)]
+    assert estados == [True, True, True]
+    assert rep.sonando is False

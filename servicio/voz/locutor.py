@@ -10,6 +10,7 @@ import re
 import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from typing import Callable
 
 import numpy as np
 
@@ -45,6 +46,14 @@ class Locutor:
         self._detalles: OrderedDict[str, str] = OrderedDict()
         self._ultimo: str | None = None
         self._activa: str | None = None
+        # quien quiera saber qué frase dice la voz (el micrófono, para no mandarse su propio eco)
+        self.al_decir: Callable[[str], None] | None = None
+
+    @property
+    def activa(self) -> str | None:
+        """La conversación a la que la persona le habló o escribió último."""
+        with self._candado:
+            return self._activa
 
     def cambiar_motor(self, motor) -> None:
         """La voz nueva vale desde el próximo texto: el que está sonando termina con la anterior."""
@@ -117,6 +126,11 @@ class Locutor:
                     else:
                         pausa = COLA_FINAL
                     audio = np.concatenate([audio, np.zeros(int(frecuencia * pausa), dtype=np.float32)])
+                    if self.al_decir is not None:
+                        try:
+                            self.al_decir(frases[i][0])
+                        except Exception:
+                            pass
                     if not salida.reproducir(audio) or self._turno != turno:
                         return True
         return True

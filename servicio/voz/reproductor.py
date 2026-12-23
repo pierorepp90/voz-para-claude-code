@@ -23,6 +23,12 @@ class Reproductor:
         self._sigue = threading.Event()
         self._sigue.set()
         self._reproduciendo = False
+        # quien quiera saber qué suena (el micrófono, para medir el eco); se llama con cada bloque escrito
+        self.al_sonar: Callable[[np.ndarray, int], None] | None = None
+
+    @property
+    def sonando(self) -> bool:
+        return self._reproduciendo
 
     @contextmanager
     def sesion(self, frecuencia: int):
@@ -70,6 +76,7 @@ class _Sesion:
         self._rep = reproductor
         self._salida = salida
         self._paso = max(1, int(frecuencia * BLOQUE_S))
+        self._frecuencia = frecuencia
         self.cortada = False
 
     def reproducir(self, audio: np.ndarray) -> bool:
@@ -82,5 +89,11 @@ class _Sesion:
                 self.cortada = True
                 return False
             if len(audio):
-                self._salida.write(np.ascontiguousarray(audio[i : i + self._paso], dtype=np.float32))
+                bloque = np.ascontiguousarray(audio[i : i + self._paso], dtype=np.float32)
+                self._salida.write(bloque)
+                if rep.al_sonar is not None:
+                    try:
+                        rep.al_sonar(bloque, self._frecuencia)
+                    except Exception:
+                        pass  # quien escucha no corta la voz
         return True

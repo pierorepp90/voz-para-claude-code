@@ -6,6 +6,7 @@ import logging
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
+from urllib.parse import parse_qs, urlsplit
 
 from .cola import Cola
 
@@ -39,6 +40,7 @@ def crear_servidor(
     teclas: Callable[[], bool] = lambda: True,
     elegir_voz: Callable[[str], bool] = lambda voz: False,
     estado_extra: Callable[[], dict] = dict,
+    microfono=None,
 ) -> ThreadingHTTPServer:
     class Manejador(BaseHTTPRequestHandler):
         def log_message(self, *args):  # sin ruido en consola
@@ -77,8 +79,15 @@ def crear_servidor(
         def do_GET(self):
             if self._rechazado(es_post=False):
                 return
-            if self.path == "/estado":
+            ruta = urlsplit(self.path)
+            if ruta.path == "/estado":
                 return self._responder(200, {"ok": True, "motor": motor_nombre, "teclas": bool(teclas()), **estado_extra()})
+            if ruta.path == "/escuchado":
+                sesion = (parse_qs(ruta.query).get("sesion") or [""])[0]
+                if not sesion:
+                    return self._responder(400)
+                textos = microfono.retirar(sesion) if microfono is not None else []
+                return self._responder(200, {"textos": textos})
             self._responder(404)
 
         def do_POST(self):
@@ -107,6 +116,18 @@ def crear_servidor(
                 if not isinstance(voz, str) or not elegir_voz(voz):
                     return self._responder(400)
                 return self._responder(202)
+            if self.path == "/microfono":
+                prendido = cuerpo.get("prendido") if cuerpo else None
+                sesion = cuerpo.get("sesion") if cuerpo else None
+                if not isinstance(prendido, bool) or (sesion is not None and not isinstance(sesion, str)):
+                    return self._responder(400)
+                if microfono is None:
+                    return self._responder(503)
+                if prendido:
+                    microfono.prender(sesion or "")
+                    return self._responder(202)
+                microfono.apagar()
+                return self._responder(200)
             if self.path == "/callar":
                 callar()
                 return self._responder(200)

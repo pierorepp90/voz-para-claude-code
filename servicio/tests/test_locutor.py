@@ -241,3 +241,16 @@ def test_error_del_motor_en_la_frase_siguiente():
     cola.agregar("Uno. Dos.")
     assert loc.procesar_uno(timeout=0.05) is True
     assert rep.reproducidos == 1
+
+
+def test_avisa_cada_frase_que_dice_y_la_conversacion_activa():
+    cola, motor, rep = Cola(), MotorFalso(), ReproductorFalso()
+    loc = Locutor(motor, rep, cola)
+    dichas = []
+    loc.al_decir = dichas.append
+    assert loc.activa is None
+    loc.marcar_activa("s1")
+    assert loc.activa == "s1"
+    cola.agregar("Cambié el botón. Pasan las pruebas.")
+    loc.procesar_uno(timeout=0.05)
+    assert dichas == ["Cambié el botón.", "Pasan las pruebas."]

@@ -1,0 +1,54 @@
+import numpy as np
+
+from voz.eco import Eco, envolvente, se_oye
+
+F = 16000
+
+
+def voz_sintetica(segundos=2.0, semilla=1, ritmo=5.0):
+    """Ruido con una envolvente que sube y baja como el habla (sílabas de ~200 ms)."""
+    rng = np.random.default_rng(semilla)
+    n = int(F * segundos)
+    silabas = (np.sin(np.linspace(0, segundos * 2 * np.pi * ritmo, n)) > 0).astype(np.float32)
+    return (rng.standard_normal(n).astype(np.float32) * 0.3) * silabas
+
+
+def test_envolvente_un_valor_cada_20ms():
+    assert len(envolvente(np.zeros(F, dtype=np.float32), F)) == 50
+
+
+def test_se_oye_con_eco_retrasado():
+    salida = voz_sintetica()
+    retraso = int(0.12 * F)
+    entrada = np.concatenate([np.zeros(retraso, dtype=np.float32), salida[:-retraso] * 0.4])
+    entrada += np.random.default_rng(9).standard_normal(len(entrada)).astype(np.float32) * 0.005
+    assert se_oye(envolvente(salida, F), envolvente(entrada, F), ambiente=0.005)
+
+
+def test_no_se_oye_con_ruido_independiente():
+    salida = voz_sintetica(semilla=1)
+    entrada = np.random.default_rng(5).standard_normal(len(salida)).astype(np.float32) * 0.005
+    assert not se_oye(envolvente(salida, F), envolvente(entrada, F), ambiente=0.005)
+
+
+def test_no_se_oye_si_la_persona_habla_encima_con_auriculares():
+    salida = voz_sintetica(semilla=1)
+    persona = voz_sintetica(semilla=7, ritmo=3.1)  # otra voz, con otro ritmo, sin relación con la que sale
+    assert not se_oye(envolvente(salida, F), envolvente(persona, F), ambiente=0.005)
+
+
+def test_eco_arranca_desconocido_y_aprende():
+    eco = Eco()
+    assert eco.modo == "desconocido"
+    salida = voz_sintetica()
+    eco.registrar(envolvente(salida, F), envolvente(np.zeros_like(salida) + 0.001, F), ambiente=0.005)
+    assert eco.modo == "auriculares"
+    eco.registrar(envolvente(salida, F), envolvente(salida * 0.5, F), ambiente=0.005)
+    assert eco.modo == "parlantes"
+
+
+def test_eco_no_decide_con_menos_de_un_segundo():
+    eco = Eco()
+    corta = voz_sintetica(0.5)
+    eco.registrar(envolvente(corta, F), envolvente(corta, F), ambiente=0.005)
+    assert eco.modo == "desconocido"

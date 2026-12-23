@@ -230,3 +230,50 @@ def test_post_voz_desconocida_400(servicio_con_voces):
 def test_estado_suma_lo_extra(servicio_con_voces):
     url, _ = servicio_con_voces
     assert pedir(f"{url}/estado")[1] == {"ok": True, "motor": "piper", "teclas": True, "voz": "daniela", "voz_estado": "lista"}
+
+
+class MicrofonoFalso:
+    def __init__(self):
+        self.llamadas = []
+        self.pendientes = {"s1": ["corré las pruebas"]}
+
+    def prender(self, sesion):
+        self.llamadas.append(("prender", sesion))
+
+    def apagar(self):
+        self.llamadas.append(("apagar",))
+
+    def retirar(self, sesion):
+        return self.pendientes.pop(sesion, [])
+
+
+@pytest.fixture
+def servicio_con_microfono():
+    mic = MicrofonoFalso()
+    srv = crear_servidor(0, Cola(), callar=lambda: None, apagar=lambda: None, motor_nombre="piper", microfono=mic)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", mic
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_post_microfono_prende_y_apaga(servicio_con_microfono):
+    url, mic = servicio_con_microfono
+    assert pedir(f"{url}/microfono", "POST", {"prendido": True, "sesion": "s1"})[0] == 202
+    assert pedir(f"{url}/microfono", "POST", {"prendido": False})[0] == 200
+    assert pedir(f"{url}/microfono", "POST", {"prendido": "sí"})[0] == 400
+    assert mic.llamadas == [("prender", "s1"), ("apagar",)]
+
+
+def test_escuchado_entrega_una_vez_y_solo_a_su_sesion(servicio_con_microfono):
+    url, _ = servicio_con_microfono
+    assert pedir(f"{url}/escuchado?sesion=otra")[1] == {"textos": []}
+    assert pedir(f"{url}/escuchado?sesion=s1")[1] == {"textos": ["corré las pruebas"]}
+    assert pedir(f"{url}/escuchado?sesion=s1")[1] == {"textos": []}
+    assert pedir(f"{url}/escuchado")[0] == 400
+
+
+def test_sin_microfono_responde_vacio(servicio):
+    url, *_ = servicio
+    assert pedir(f"{url}/escuchado?sesion=s1")[1] == {"textos": []}
+    assert pedir(f"{url}/microfono", "POST", {"prendido": True, "sesion": "s1"})[0] == 503
