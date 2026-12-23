@@ -83,7 +83,7 @@ UMBRAL_BAJO = 0.35  # por debajo, cuenta como silencio dentro de la frase
 VOZ_MIN_S = 0.25
 VOZ_CLARA_MIN_S = 0.5  # con probabilidad de voz alta (UMBRAL): un golpe, una tos o un murmullo no llegan
 FRASE_MAX_S = 60.0
-ANTES_S = 0.2  # lo que se guarda de antes de que arranque, para no comerse la primera sílaba
+ANTES_S = 0.6  # lo que se guarda de antes de que arranque: la primera palabra suele salir floja y Silero tarda en afirmarse
 DESPUES_S = 0.2
 CALLADO_PARA_HABLANDO_S = 0.25
 

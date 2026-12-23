@@ -74,7 +74,7 @@ def test_detector_corta_la_frase_a_los_dos_segundos_de_silencio():
     assert alimentar_de_a_30ms(det, CALLADO[:16000 * 1]) == []  # un segundo callado: todavía no
     frases = alimentar_de_a_30ms(det, np.concatenate([CALLADO, CALLADO]))
     assert len(frases) == 1
-    assert 1.0 <= len(frases[0]) / 16000 <= 1.8  # la frase, con un poquito antes y después
+    assert 1.0 <= len(frases[0]) / 16000 <= 2.2  # la frase, con un poco antes y después
     assert not det.hablando()
 
 
@@ -100,3 +100,12 @@ def test_detector_pide_medio_segundo_de_voz_clara():
     assert alimentar_de_a_30ms(det, np.concatenate([VOZ[:4800], dudoso, CALLADO, CALLADO, CALLADO])) == []  # 0,3 s claros
     frases = alimentar_de_a_30ms(det, np.concatenate([VOZ[:9600], dudoso, CALLADO, CALLADO, CALLADO]))  # 0,6 s claros
     assert len(frases) == 1
+
+
+def test_detector_no_se_come_la_primera_palabra_suave():
+    # la primera palabra suele salir floja («lo», «che»): Silero la ve dudosa hasta que la voz se afirma
+    det = DetectorSilero(lambda v: 0.9 if float(np.abs(v).mean()) > 0.1 else (0.4 if float(np.abs(v).mean()) > 0.02 else 0.05))
+    suave = np.full(8000, 0.05, dtype=np.float32)  # medio segundo
+    frases = alimentar_de_a_30ms(det, np.concatenate([CALLADO[:8000], suave, VOZ, CALLADO, CALLADO, CALLADO]))
+    assert len(frases) == 1
+    assert int(np.sum(np.isclose(frases[0], 0.05))) >= 8000  # la palabra suave entera, no sólo su final

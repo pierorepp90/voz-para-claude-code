@@ -47,7 +47,7 @@ INGLES = {
     "wanna", "gonna", "never", "really", "other", "than", "way", "put", "my", "your", "we", "they", "he", "she",
     "one", "two", "three", "four", "five", "hundred", "thousand", "because", "about", "there", "here", "so", "just",
 }
-CONFIANZA_MIN = 0.68  # medido: frases dichas 0,74-0,99; inventadas con el micrófono casi mudo 0,37-0,63; seguridad promedio del reconocedor: por debajo, la frase es inventada con ruido
+CONFIANZA_MIN = 0.6  # medido: frases dichas 0,68-0,99 (con auriculares); inventadas con el micrófono casi mudo 0,37-0,63, que ya frena VOLUMEN_MIN; seguridad promedio del reconocedor: por debajo, la frase es inventada con ruido
 SOBRE_AMBIENTE_MIN = 3.0  # cuánto tiene que sobresalir la frase del ruido de la habitación (una tele, alguien lejos)
 MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "mm", "mmm", "hm", "hmm", "ah", "uh", "este", "o", "sea", "aja", "ajá"}
 

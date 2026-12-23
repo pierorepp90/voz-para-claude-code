@@ -370,6 +370,14 @@ def test_descarta_lo_que_el_reconocedor_inventa_con_poca_seguridad():
     assert o.retirar("s1") == ["corré las pruebas de nuevo"]
 
 
+def test_una_frase_dicha_con_seguridad_justa_pasa():
+    # medido con auriculares: una frase fuerte y clara de cuatro palabras dio 0,68
+    o, _, _ = oido()
+    o.reconocer = ReconocedorFalso("pero hay que chequearlo", 0.66)
+    o._guardar(np.full(4800, 0.3, dtype=np.float32))
+    assert o.retirar("s1") == ["pero hay que chequearlo"]
+
+
 def test_descarta_lo_que_no_sobresale_del_ruido_de_fondo():
     # una tele o alguien lejos: más fuerte que el mínimo, pero no mucho más que el ruido de la habitación
     o, _, _ = oido(textos=("corré las pruebas de nuevo", "corré las pruebas de nuevo"))
