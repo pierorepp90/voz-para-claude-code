@@ -340,6 +340,24 @@ test('sin_recuadro_parcha_solo_claude_code', async ($, on) => {
   expect(parchadas(m).sort()).toEqual(['anthropic.claude-code-2.1.353-win32-x64/webview/index.css', 'anthropic.claude-code-2.1.353-win32-x64/webview/newLook.css'])
 })
 
+test('vscode_dice_no_interactiva_pero_dibuja_el_panel_y_la_voz_anda', async ($, on) => {
+  // la extensión de VS Code arranca la sesión como «no interactiva» (sin superficie), pero dibuja el panel
+  const m = mundo(on, { store: { nivel: 'todo', microfono: 'prendido' }, estadoExtra: { microfono: 'apagado' } })
+  on('classic.Stop', () => ({}))
+  await $.session.start({ cwd: 'C:/p', surface: null, isInteractive: false })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  await m.reloj.settle()
+  await m.reloj.advance(5000)
+  await m.reloj.settle()
+  expect((await ui.find({ type: 'Select', key: 'detalle' }))?.props.value).toBe('todo')
+  expect(pedidosMicrofono(m)).toContainEqual({ prendido: true, sesion: 's1' })
+  await ui.select({ key: 'detalle', value: 'resumen' })
+  await $.classic.Stop({ stop_hook_active: false, last_assistant_message: '<!-- voz: Listo. -->', cwd: 'C:/p' })
+  await m.reloj.settle()
+  expect(m.dichos()).toEqual(['Listo.'])
+  await ui.unmount()
+})
+
 test('de_entrada_esconde_el_recuadro', async ($, on) => {
   const m = mundo(on, { hojas: HOJAS() })
   await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })

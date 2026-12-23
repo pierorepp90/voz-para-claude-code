@@ -3,7 +3,7 @@
 // Niveles: resumen (el cierre corto de siempre), medio (un cierre más completo) y todo (cada nota entre pasos,
 // mientras Claude trabaja, y la respuesta entera al final).
 // Ningún hook molesta a Claude Code: cada uno atrapa sus errores y sigue con next(e). En sesiones no
-// interactivas (claude -p, el SDK) la voz no hace nada.
+// interactivas (claude -p, el SDK) la voz no hace nada, salvo que se dibuje el panel (VS Code se declara así).
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -250,8 +250,8 @@ async function mandarEscuchado($: $, turno: Turno): Promise<void> {
 /** Lo que sabe el plugin de esta sesión: si hay una persona y si ya se puso en marcha. */
 type Sesion = { interactiva: boolean; enMarcha: boolean }
 
-/** Carga lo guardado y arranca los relojes, una sola vez. Lo llama el arranque de la sesión y, por si VS Code
- *  retoma la conversación sin avisar que arrancó, también el panel la primera vez que se dibuja. */
+/** Carga lo guardado y arranca los relojes, una sola vez. Lo llama el arranque de la sesión y también el panel la
+ *  primera vez que se dibuja: VS Code arranca sus sesiones como «no interactivas» y el arranque no hace nada. */
 async function ponerEnMarcha($: $, sesion: Sesion, turno: Turno): Promise<void> {
   if (sesion.enMarcha || !sesion.interactiva) return
   sesion.enMarcha = true
@@ -447,6 +447,9 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     if (!sesion.enMarcha) {
+      // si se dibuja el panel, hay una persona mirando: la extensión de VS Code arranca la sesión como «no
+      // interactiva» (igual que claude -p), pero ahí la voz tiene que andar
+      sesion.interactiva = true
       $.clock.after(0, () => {
         ponerEnMarcha($, sesion, turno)
       })
