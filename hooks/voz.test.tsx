@@ -20,6 +20,7 @@ function mundo(
     version = '0.1.0',
     uvRoto = false,
     store = {} as Record<string, unknown>,
+    hojas = {} as Record<string, string>,
   } = {},
 ) {
   const pedidos: Pedido[] = []
@@ -39,14 +40,25 @@ function mundo(
     const text = e.url.endsWith('/estado') ? JSON.stringify({ ok: true, motor: 'piper', teclas }) : '{"ok":true}'
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
+  on('fs.list', (_, e) => {
+    const ruta = e.path.replace(/\\/g, '/')
+    const dentro = Object.keys(hojas).filter(p => p.startsWith(ruta + '/'))
+    if (dentro.length === 0) throw new Error('ENOENT')
+    const nombres = [...new Set(dentro.map(p => p.slice(ruta.length + 1).split('/')[0] ?? ''))]
+    return { value: nombres.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
+  })
   on('fs.read', (_, e) => {
+    const hoja = e.path.replace(/\\/g, '/')
+    if (hoja in hojas) return { value: hojas[hoja] ?? '' }
     if (e.path.endsWith('preparacion.json'))
       return { value: JSON.stringify({ paso: preparacion, detalle: 'bajando la voz', version: '0.1.0', python: 'C:/py/python.exe', latido: 0, ...prep }) }
     if (e.path.endsWith('plugin.json')) return { value: JSON.stringify({ name: 'voz', version }) }
     throw new Error('ENOENT')
   })
   on('fs.write', (_, e) => {
-    escritos.push({ path: e.path, text: e.text })
+    const ruta = e.path.replace(/\\/g, '/')
+    escritos.push({ path: ruta, text: e.text })
+    if (ruta in hojas) hojas[ruta] = e.text
     return { value: undefined }
   })
   on('process.run', (_, e) => {
@@ -275,4 +287,53 @@ test('sesion_no_interactiva_no_actua', async ($, on) => {
   expect(r.additionalContext ?? []).toEqual([])
   expect(m.programas).toEqual([])
   expect(m.dichos()).toEqual([])
+})
+
+const EXT = 'C:/Users/ana/.vscode/extensions'
+const HOJAS = () => ({
+  [`${EXT}/anthropic.claude-code-2.1.353-win32-x64/webview/index.css`]: 'body{}',
+  [`${EXT}/anthropic.claude-code-2.1.353-win32-x64/webview/newLook.css`]: 'body{}',
+  [`${EXT}/otra.extension-1.0.0/webview/index.css`]: 'body{}',
+})
+const parchadas = (m: { escritos: { path: string; text: string }[] }) =>
+  m.escritos.filter(w => w.path.includes('/.vscode') && w.text.includes('voz-sin-recuadro')).map(w => w.path.split('/').slice(-3).join('/'))
+
+test('sin_recuadro_parcha_solo_claude_code', async ($, on) => {
+  const m = mundo(on, { store: { sinRecuadro: true }, hojas: HOJAS() })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.settle()
+  expect(parchadas(m).sort()).toEqual(['anthropic.claude-code-2.1.353-win32-x64/webview/index.css', 'anthropic.claude-code-2.1.353-win32-x64/webview/newLook.css'])
+})
+
+test('sin_pedirlo_no_toca_vscode', async ($, on) => {
+  const m = mundo(on, { hojas: HOJAS() })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.settle()
+  expect(m.escritos.filter(w => w.path.includes('/.vscode'))).toEqual([])
+})
+
+test('sin_recuadro_no_parcha_dos_veces_y_alcanza_versiones_nuevas', async ($, on) => {
+  const hojas: Record<string, string> = HOJAS()
+  const m = mundo(on, { store: { sinRecuadro: true }, hojas })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.settle()
+  expect(parchadas(m).length).toBe(2)
+  hojas[`${EXT}/anthropic.claude-code-2.1.354-win32-x64/webview/newLook.css`] = 'body{}'
+  await m.reloj.advance(10 * 60 * 1000)
+  await m.reloj.settle()
+  expect(parchadas(m).filter(p => p.includes('2.1.354')).length).toBe(1)
+  expect(parchadas(m).length).toBe(3)
+})
+
+test('comando_sin_recuadro_y_con_recuadro', async ($, on) => {
+  const hojas: Record<string, string> = HOJAS()
+  const m = mundo(on, { hojas })
+  expect(await comando($, 'sin-recuadro')).toContain('Reload Window')
+  const hoja = `${EXT}/anthropic.claude-code-2.1.353-win32-x64/webview/newLook.css`
+  expect(hojas[hoja]).toContain('From the voz plugin')
+  expect(await comando($, 'con-recuadro')).toContain('Reload Window')
+  expect(hojas[hoja]).toBe('body{}')
+  await m.reloj.advance(10 * 60 * 1000)
+  await m.reloj.settle()
+  expect(hojas[hoja]).toBe('body{}')
 })

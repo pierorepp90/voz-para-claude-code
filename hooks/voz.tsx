@@ -17,6 +17,7 @@ import {
   silenciar,
 } from './datos'
 import { INSTRUCCION } from './instruccion'
+import { aplicarRecuadro, CADA_MS, guardarSinRecuadro, quiereSinRecuadro } from './recuadro'
 import {
   apagarServicio,
   asegurarServicio,
@@ -40,6 +41,17 @@ const AVISOS: Record<string, string> = {
 }
 
 const ICONO: Record<VozEstado, string> = { prendida: '🔊', apagada: '🔇', preparando: '⏳', error: '⚠️' }
+
+const RECARGAR = 'Recargá VS Code para verlo (Ctrl+Shift+P › Developer: Reload Window).'
+
+/** Si la persona lo pidió, vuelve a esconder el recuadro en las hojas de VS Code que no lo tengan (actualizaciones). */
+async function cuidarRecuadro($: $): Promise<void> {
+  try {
+    if (await quiereSinRecuadro($)) await aplicarRecuadro($, true)
+  } catch {
+    // el recuadro queda como esté
+  }
+}
 
 const SIN_TECLAS =
   'Las teclas no andan: en Mac, dale permiso de Accesibilidad y de Monitoreo de entrada a la aplicación desde la que usás Claude ' +
@@ -110,7 +122,7 @@ export const register: Register = on => {
       await $.command.register({
         name: 'voz',
         description: 'Voz de Claude: silencio, activar, prender, apagar o el estado',
-        argumentHint: '[silencio | activar | prender | apagar]',
+        argumentHint: '[silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
         immediate: true,
       })
       if (!interactiva) return next(e)
@@ -118,6 +130,12 @@ export const register: Register = on => {
       await refrescar($)
       $.clock.every(5000, () => {
         refrescar($).catch(() => {})
+      })
+      $.clock.after(0, () => {
+        cuidarRecuadro($)
+      })
+      $.clock.every(CADA_MS, () => {
+        cuidarRecuadro($)
       })
       if ((await leerPreferencia($)) === 'prendida') {
         $.clock.after(0, () => {
@@ -183,11 +201,19 @@ export const register: Register = on => {
       case 'apagar':
         await apagar($)
         return { text: await textoEstado($, aqui) }
+      case 'sin-recuadro':
+        await guardarSinRecuadro($, true)
+        await aplicarRecuadro($, true)
+        return { text: `Listo: en VS Code el botón queda sin recuadro, también después de cada actualización. ${RECARGAR} Para volver atrás: /voz con-recuadro.` }
+      case 'con-recuadro':
+        await guardarSinRecuadro($, false)
+        await aplicarRecuadro($, false)
+        return { text: `Listo: el botón vuelve a tener su recuadro. ${RECARGAR}` }
       case '':
       case 'estado':
         return { text: await textoEstado($, aqui) }
       default:
-        return { text: 'Opciones de /voz: silencio, activar, prender, apagar (sin nada, dice el estado).' }
+        return { text: 'Opciones de /voz: silencio, activar, prender, apagar, sin-recuadro, con-recuadro (sin nada, dice el estado).' }
     }
   })
 
