@@ -14,7 +14,15 @@ const LATIDO_VIEJO_S = 60 // preparar.py renueva el latido cada 15 s
 const ESPERA_TRAS_ERROR_MS = 60 * 60 * 1000 // una preparación fallida se reintenta como mucho una vez por hora
 const CANDADO_MS = 10 * 60 * 1000 // sólo cubre buscar o instalar uv y Python; preparar.py lleva su latido
 
-export type EstadoServicio = { ok: boolean; teclas: boolean; voz?: string; vozPedida?: string; vozEstado?: string }
+export type EstadoServicio = {
+  ok: boolean
+  teclas: boolean
+  voz?: string
+  vozPedida?: string
+  vozEstado?: string
+  microfono?: string
+  microfonoDetalle?: string
+}
 export type Resultado = 'prendida' | 'lanzada' | 'preparando' | 'error'
 
 async function pedir($: $, ruta: string, cuerpo?: object, ms = 500): Promise<string | null> {
@@ -39,6 +47,8 @@ export async function estadoServicio($: $, ms = 300): Promise<EstadoServicio | n
       voz: typeof v.voz === 'string' ? v.voz : undefined,
       vozPedida: typeof v.voz_pedida === 'string' ? v.voz_pedida : undefined,
       vozEstado: typeof v.voz_estado === 'string' ? v.voz_estado : undefined,
+      microfono: typeof v.microfono === 'string' ? v.microfono : undefined,
+      microfonoDetalle: typeof v.microfono_detalle === 'string' ? v.microfono_detalle : undefined,
     }
   } catch {
     return { ok: true, teclas: true }
@@ -52,6 +62,23 @@ export async function estaPrendida($: $, ms = 300): Promise<boolean> {
 /** Pide al servicio que pase a otra voz (la baja si falta). */
 export async function pedirVoz($: $, voz: string): Promise<void> {
   await pedir($, '/voz', { voz }, 1000)
+}
+
+/** Prende o apaga la escucha del servicio; al prender, esta conversación pasa a ser la activa. */
+export async function pedirMicrofono($: $, prendido: boolean, sesion?: string): Promise<void> {
+  await pedir($, '/microfono', prendido ? { prendido, sesion: sesion ?? '' } : { prendido }, 1000)
+}
+
+/** Lo que el servicio escuchó para esta conversación (y lo saca de su cola). */
+export async function retirarEscuchado($: $, sesion: string): Promise<string[]> {
+  const t = await pedir($, `/escuchado?sesion=${encodeURIComponent(sesion)}`, undefined, 500)
+  if (t === null) return []
+  try {
+    const v = JSON.parse(t)
+    return Array.isArray(v.textos) ? v.textos.filter((x: unknown): x is string => typeof x === 'string' && x.trim() !== '') : []
+  } catch {
+    return []
+  }
 }
 
 export async function decir($: $, texto: string, { detalle, sesion }: { detalle?: string; sesion?: string } = {}) {

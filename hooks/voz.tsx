@@ -7,14 +7,16 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { VozEstado, VozNivel } from '../types'
+import type { VozEstado, VozMicrofono, VozNivel } from '../types'
 import {
   activar,
   estaSilenciado,
+  guardarMicrofono,
   guardarNivel,
   guardarVoz,
   guardarPreferencia,
   importarSilenciados,
+  leerMicrofono,
   leerNivel,
   leerVoces,
   leerVoz,
@@ -32,8 +34,10 @@ import {
   decir,
   estadoServicio,
   marcarActiva,
+  pedirMicrofono,
   pedirVoz,
   noArranca,
+  retirarEscuchado,
   type Resultado,
 } from './servicio'
 import { textoDetalle, textoMedio, textoParaDecir } from './texto.mjs'
@@ -44,6 +48,8 @@ const estado = atom({ plugin: 'voz', key: 'estado' } as const, 'prendida' as Voz
 const nivel = atom({ plugin: 'voz', key: 'nivel' } as const, 'resumen' as VozNivel)
 const vozElegida = atom({ plugin: 'voz', key: 'voz' } as const, 'daniela')
 const voces = atom({ plugin: 'voz', key: 'voces' } as const, [{ value: 'daniela', label: 'Daniela (Argentina)' }])
+const microfono = atom({ plugin: 'voz', key: 'microfono' } as const, 'apagado' as VozMicrofono)
+const ICONO_MICROFONO: Record<VozMicrofono, string> = { apagado: '🎙️', escuchando: '🎙️', preparando: '⏳', error: '⚠️' }
 
 const NIVELES: VozNivel[] = ['resumen', 'medio', 'todo']
 const NOMBRE_NIVEL: Record<VozNivel, string> = { resumen: 'Resumen', medio: 'Medio', todo: 'Todo' }
@@ -93,12 +99,31 @@ async function calcularEstado($: $): Promise<VozEstado> {
   return 'prendida'
 }
 
+/** Lo que muestra el botón del micrófono: apagado si la persona lo apagó; si no, lo que dice el servicio. */
+async function calcularMicrofono($: $): Promise<VozMicrofono> {
+  if ((await leerMicrofono($)) === 'apagado') return 'apagado'
+  const servicio = await estadoServicio($)
+  if (!servicio) return (await noArranca($)) || (await leerPreparacion($))?.paso === 'error' ? 'error' : 'preparando'
+  if (servicio.microfono === 'escuchando' || servicio.microfono === 'error') return servicio.microfono
+  return 'preparando'
+}
+
+/** Si la persona dejó el micrófono prendido y el servicio lo tiene apagado (recién arrancado), se lo vuelve a pedir. */
+async function sincronizarMicrofono($: $): Promise<void> {
+  if ((await leerMicrofono($)) !== 'prendido') return
+  const servicio = await estadoServicio($)
+  if (servicio?.microfono === 'apagado') await pedirMicrofono($, true, await $.session.id())
+}
+
 async function refrescar($: $): Promise<void> {
   try {
     const antes = await read($, estado)
     const ahora = await calcularEstado($)
     if (ahora !== antes) await update($, estado, () => ahora)
+    const mic = await calcularMicrofono($)
+    if (mic !== (await read($, microfono))) await update($, microfono, () => mic)
     await sincronizarVoz($)
+    await sincronizarMicrofono($)
     // terminó la preparación: lanzarla ya, para que el próximo pedido la encuentre andando
     if (antes === 'preparando' && ahora === 'prendida') await asegurarServicio($)
   } catch {
@@ -133,13 +158,31 @@ async function apagar($: $): Promise<void> {
   await guardarPreferencia($, 'apagada')
   await update($, estado, () => 'apagada')
   await callar($)
-  await apagarServicio($)
+  // con el micrófono prendido el servicio sigue: es el que escucha
+  if ((await leerMicrofono($)) === 'apagado') await apagarServicio($)
+}
+
+async function prenderMicrofono($: $): Promise<void> {
+  await guardarMicrofono($, 'prendido')
+  await update($, microfono, () => 'preparando')
+  await asegurarServicio($, { forzar: true })
+  await pedirMicrofono($, true, await $.session.id())
+  await refrescar($)
+}
+
+async function apagarMicrofono($: $): Promise<void> {
+  await guardarMicrofono($, 'apagado')
+  await update($, microfono, () => 'apagado')
+  await pedirMicrofono($, false)
+  if ((await leerPreferencia($)) === 'apagada') await apagarServicio($)
 }
 
 async function textoEstado($: $, cwd: string | undefined, recien?: Resultado): Promise<string> {
   const servicio = await estadoServicio($, 500)
   const prep = await leerPreparacion($)
-  const voz = servicio
+  const voz = (await leerPreferencia($)) === 'apagada'
+    ? 'La voz está apagada'
+    : servicio
     ? 'La voz está prendida'
     : recien === 'lanzada'
       ? 'La voz se está prendiendo'
@@ -152,12 +195,39 @@ async function textoEstado($: $, cwd: string | undefined, recien?: Resultado): P
   else if (prep && prep.paso !== 'lista') partes.push(`Preparando la voz: ${prep.detalle ?? ''}`)
   else if (!servicio && (await noArranca($))) partes.push('La voz no arranca: mirá registro.txt en la carpeta de datos del plugin. Para reintentar: /voz prender.')
   if (servicio && !servicio.teclas) partes.push(SIN_TECLAS)
+  if ((await leerMicrofono($)) === 'prendido') {
+    partes.push(
+      servicio?.microfono === 'error'
+        ? `El micrófono no anda: ${servicio.microfonoDetalle ?? ''}. Para reintentar: /voz escuchar.`
+        : 'El micrófono sigue escuchando: cuando hagas una pausa de dos segundos, mando lo que dijiste. Para apagarlo: /voz no-escuchar.',
+    )
+  }
   return partes.join(' ')
+}
+
+/** trabajando: Claude está con un pedido, y lo que se escucha entra en ese turno en vez de esperar a que termine. */
+type Turno = { trabajando: boolean; mandando: boolean }
+
+/** Manda como si la persona lo hubiera escrito lo que el servicio escuchó para esta conversación. */
+async function mandarEscuchado($: $, turno: Turno): Promise<void> {
+  if (turno.mandando) return
+  turno.mandando = true
+  try {
+    if ((await leerMicrofono($)) !== 'prendido') return
+    for (const text of await retirarEscuchado($, await $.session.id())) {
+      await $.prompt.submit({ text, asUser: true, wait: !turno.trabajando })
+    }
+  } catch {
+    // lo escuchado se pierde, el micrófono sigue
+  } finally {
+    turno.mandando = false
+  }
 }
 
 export const register: Register = on => {
   let cwd: string | undefined
   let interactiva = true
+  const turno: Turno = { trabajando: false, mandando: false }
 
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
@@ -165,8 +235,8 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'voz',
-        description: 'Voz de Claude: cuánto lee (resumen, medio, todo), silencio, activar, prender, apagar o el estado',
-        argumentHint: '[resumen | medio | todo | voz <nombre> | silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
+        description: 'Voz de Claude: cuánto lee (resumen, medio, todo), la voz, el micrófono (escuchar), silencio, activar, prender, apagar o el estado',
+        argumentHint: '[resumen | medio | todo | voz <nombre> | escuchar | no-escuchar | silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
         immediate: true,
       })
       if (!interactiva) return next(e)
@@ -180,6 +250,9 @@ export const register: Register = on => {
       await refrescar($)
       $.clock.every(5000, () => {
         refrescar($).catch(() => {})
+      })
+      $.clock.every(1000, () => {
+        mandarEscuchado($, turno)
       })
       $.clock.after(0, () => {
         cuidarRecuadro($)
@@ -202,6 +275,7 @@ export const register: Register = on => {
     const r = await next(e)
     try {
       cwd = e.cwd
+      if (!e.agent_id) turno.trabajando = true
       if (!interactiva || e.agent_id || (await estaSilenciado($, e.cwd)) || (await leerPreferencia($)) === 'apagada') return r
       const servicio = await asegurarServicio($)
       if (servicio === 'prendida') await marcarActiva($, e.session_id)
@@ -213,6 +287,7 @@ export const register: Register = on => {
   })
 
   on('classic.Stop', async ($, e, next) => {
+    if (!e.agent_id) turno.trabajando = false
     try {
       if (interactiva && !e.agent_id && !e.stop_hook_active && !(await estaSilenciado($, e.cwd)) && (await leerPreferencia($)) === 'prendida') {
         const n = await leerNivel($)
@@ -279,6 +354,12 @@ export const register: Register = on => {
       case 'apagar':
         await apagar($)
         return { text: await textoEstado($, aqui) }
+      case 'escuchar':
+        await prenderMicrofono($)
+        return { text: 'Listo: el micrófono queda escuchando. Hablá y, cuando hagas una pausa de dos segundos, lo mando como si lo hubieras escrito. Para apagarlo: /voz no-escuchar.' }
+      case 'no-escuchar':
+        await apagarMicrofono($)
+        return { text: 'Listo: el micrófono queda apagado.' }
       case 'sin-recuadro':
         await guardarSinRecuadro($, true)
         await aplicarRecuadro($, true)
@@ -303,7 +384,7 @@ export const register: Register = on => {
           await elegirVoz($, pedida.value)
           return { text: `Listo: habla ${pedida.label}. Si es la primera vez, se baja en un ratito y mientras tanto sigue la voz anterior.` }
         }
-        return { text: 'Opciones de /voz: resumen, medio, todo, voz <nombre>, silencio, activar, prender, apagar, sin-recuadro, con-recuadro (sin nada, dice el estado).' }
+        return { text: 'Opciones de /voz: resumen, medio, todo, voz <nombre>, escuchar, no-escuchar, silencio, activar, prender, apagar, sin-recuadro, con-recuadro (sin nada, dice el estado).' }
       }
     }
   })
@@ -315,6 +396,7 @@ export const register: Register = on => {
     const elegido = await read($, nivel)
     const voz = await read($, vozElegida)
     const opcionesVoz = await read($, voces)
+    const mic = await read($, microfono)
     return (
       <Box justifyContent="flex-end" gap={1}>
         <Select
@@ -344,6 +426,16 @@ export const register: Register = on => {
             const ahora = await read($, estado)
             if (ahora === 'apagada' || ahora === 'error') await prender($)
             else await apagar($)
+          }}
+        />
+        <Button
+          key="microfono"
+          plain
+          label={ICONO_MICROFONO[mic]}
+          dimColor={mic === 'apagado' ? true : undefined}
+          onPress={async () => {
+            if ((await read($, microfono)) === 'apagado') await prenderMicrofono($)
+            else await apagarMicrofono($)
           }}
         />
       </Box>

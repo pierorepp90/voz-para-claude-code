@@ -30,12 +30,20 @@ function mundo(
     store = {} as Record<string, unknown>,
     hojas = {} as Record<string, string>,
     estadoExtra = {} as Record<string, unknown>,
+    escuchados = [] as string[],
   } = {},
 ) {
   const pedidos: Pedido[] = []
   const programas: string[][] = []
   const carpetas: (string | undefined)[] = []
   const entornos: (Record<string, string> | undefined)[] = []
+  const enviados: Record<string, unknown>[] = []
+  on('session.id', () => ({ value: 's1' }))
+  on('prompt.submit', (_, e) => {
+    // el kit no les muestra a los hooks de abajo el wait del llamado: se mira sólo el texto y que vaya como de la persona
+    enviados.push({ text: e.text, asUser: e.origin?.kind === 'plugin' && e.origin.asUser === true })
+    return { text: e.text } as any
+  })
   const escritos: { path: string; text: string }[] = []
   mock.store(on, store)
   mock.env(on, { USERPROFILE: 'C:/Users/ana', HOME: '/Users/ana' })
@@ -47,7 +55,11 @@ function mundo(
   on('http.fetch', (_, e) => {
     pedidos.push({ url: e.url, method: e.init?.method ?? 'GET', body: String(e.init?.body ?? '') })
     if (!prendido) throw new Error('ECONNREFUSED')
-    const text = e.url.endsWith('/estado') ? JSON.stringify({ ok: true, motor: 'piper', teclas, ...estadoExtra }) : '{"ok":true}'
+    const text = e.url.endsWith('/estado')
+      ? JSON.stringify({ ok: true, motor: 'piper', teclas, ...estadoExtra })
+      : e.url.includes('/escuchado?sesion=s1')
+        ? JSON.stringify({ textos: escuchados.splice(0) })
+        : '{"ok":true}'
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
   on('fs.list', (_, e) => {
@@ -83,7 +95,7 @@ function mundo(
   })
   const lanzados = (que: 'servicio' | 'preparar') =>
     programas.filter(a => a.some(x => x.endsWith('lanzar.py')) && a.includes('--preparar') === (que === 'preparar'))
-  return { entornos, pedidos, programas, carpetas, escritos, reloj, lanzados, dichos: () => pedidos.filter(p => p.url.endsWith('/decir')).map(p => JSON.parse(p.body).texto) }
+  return { enviados, entornos, pedidos, programas, carpetas, escritos, reloj, lanzados, dichos: () => pedidos.filter(p => p.url.endsWith('/decir')).map(p => JSON.parse(p.body).texto) }
 }
 
 async function comando($: any, args: string, cwd = 'C:/Proyectos/a b') {
@@ -500,4 +512,75 @@ test('lanzar_pasa_la_voz_elegida', async ($, on) => {
   await m.reloj.settle()
   const i = m.programas.findIndex(a => a.some(x => x.endsWith('lanzar.py')) && !a.includes('--preparar'))
   expect(m.entornos[i]?.VOZ_ELEGIDA).toBe('claude')
+})
+
+const pedidosMicrofono = (m: { pedidos: Pedido[] }) => m.pedidos.filter(p => p.url.endsWith('/microfono')).map(p => JSON.parse(p.body))
+const preguntas = (m: { pedidos: Pedido[] }) => m.pedidos.filter(p => p.url.includes('/escuchado')).length
+
+test('boton_microfono_prende_y_apaga', async ($, on) => {
+  const m = mundo(on)
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  const microfono = async () => (await ui.find({ type: 'Button', key: 'microfono' }))?.props
+  expect(await microfono()).toMatchObject({ label: '🎙️', dimColor: true })
+  await ui.press({ key: 'microfono' })
+  expect(pedidosMicrofono(m)).toEqual([{ prendido: true, sesion: 's1' }])
+  expect((await microfono())?.dimColor).toBeFalsy()
+  await ui.press({ key: 'microfono' })
+  expect(pedidosMicrofono(m)).toEqual([{ prendido: true, sesion: 's1' }, { prendido: false }])
+  expect(await microfono()).toMatchObject({ label: '🎙️', dimColor: true })
+  await ui.unmount()
+})
+
+test('lo_escuchado_se_manda_como_si_lo_hubiera_escrito', async ($, on) => {
+  const m = mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' }, escuchados: ['corré las pruebas'] })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.advance(1000)
+  await m.reloj.settle()
+  expect(m.enviados).toEqual([{ text: 'corré las pruebas', asUser: true }])
+})
+
+test('trabajando_entra_en_el_turno', async ($, on) => {
+  const m = mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' }, escuchados: ['y también el README'] })
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await $.classic.UserPromptSubmit({ prompt: 'arreglá la prueba', cwd: 'C:/p' })
+  await m.reloj.advance(1000)
+  await m.reloj.settle()
+  expect(m.enviados).toEqual([{ text: 'y también el README', asUser: true }])
+})
+
+test('microfono_apagado_no_pregunta', async ($, on) => {
+  const m = mundo(on, { escuchados: ['algo que no tiene que llegar'] })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await m.reloj.advance(3000)
+  await m.reloj.settle()
+  expect(preguntas(m)).toBe(0)
+  expect(m.enviados).toEqual([])
+})
+
+test('servicio_caido_no_manda', async ($, on) => {
+  const caido = mundo(on, { prendido: false, store: { microfono: 'prendido' } })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await caido.reloj.advance(2000)
+  await caido.reloj.settle()
+  expect(caido.enviados).toEqual([])
+})
+
+test('microfono_con_error_muestra_advertencia', async ($, on) => {
+  mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'error', microfono_detalle: 'sin permiso' } })
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  expect((await ui.find({ type: 'Button', key: 'microfono' }))?.props.label).toBe('⚠️')
+  await ui.unmount()
+})
+
+test('apagar_la_voz_con_el_microfono_prendido_no_apaga_el_servicio', async ($, on) => {
+  const m = mundo(on, { store: { microfono: 'prendido' }, estadoExtra: { microfono: 'escuchando' } })
+  const texto = await comando($, 'apagar')
+  expect(texto).toContain('La voz está apagada')
+  expect(texto).toContain('El micrófono sigue escuchando')
+  expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(false)
+  expect(await comando($, 'no-escuchar')).toContain('micrófono')
+  expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(true)
 })

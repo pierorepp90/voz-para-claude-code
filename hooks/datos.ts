@@ -125,3 +125,12 @@ export async function leerVoces($: $): Promise<OpcionVoz[]> {
     return [DANIELA]
   }
 }
+
+/** Si la persona dejó el micrófono prendido. Vale para todos los proyectos; empieza apagado. */
+export async function leerMicrofono($: $): Promise<'prendido' | 'apagado'> {
+  return (await $.store.get('microfono')) === 'prendido' ? 'prendido' : 'apagado'
+}
+
+export async function guardarMicrofono($: $, valor: 'prendido' | 'apagado'): Promise<void> {
+  await $.store.set('microfono', valor)
+}
