@@ -354,6 +354,16 @@ def test_palabra_clave_al_principio():
     assert palabra_clave("le dije a Claude que corra las pruebas") is None
 
 
+def test_palabra_clave_como_la_escribe_el_reconocedor():
+    # «Claude» dicho en castellano sale de muchas formas, a veces con algo delante
+    for dicha in ["Clouds, corré las pruebas", "Clou corré las pruebas", "Glaud, corré las pruebas", "Claudes corré las pruebas",
+                  "Bueno, Cloud, corré las pruebas", "Y cloud corré las pruebas", "Klod. Corré las pruebas", "Cloud's, corré las pruebas"]:
+        assert palabra_clave(dicha) == "corré las pruebas" if "Corré" not in dicha else "Corré las pruebas", dicha
+    assert palabra_clave("bueno, ahora corré las pruebas y después Claude") is None  # más allá de la tercera palabra no cuenta
+    assert palabra_clave("cloro para la pileta") is None
+    assert palabra_clave("la clase de mañana") is None
+
+
 def test_sin_la_palabra_clave_no_se_manda():
     o, _, reloj = oido(textos=("corré las pruebas de nuevo",))
     hablar(o, reloj)

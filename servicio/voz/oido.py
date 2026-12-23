@@ -48,13 +48,12 @@ INGLES = {
     "one", "two", "three", "four", "five", "hundred", "thousand", "because", "about", "there", "here", "so", "just",
 }
 LLAMADO_S = 8.0  # tras decir «Claude» solo, la frase siguiente vale sin repetirlo
-# Sólo se manda lo que empieza con «Claude» (como lo suele escribir el reconocedor, con o sin un «che» delante):
-# así no se cuelan conversaciones de la habitación ni frases que el reconocedor inventa con ruido.
-PALABRA_CLAVE = re.compile(
-    r"^\s*(?:(?:che|oye|oy|ey|hey|hola|ok|okey)[\s,.!¡]+)?"
-    r"(?:claude|claud|claudi|clod|clode|clot|cloud|klaud|klod|clau)(?![\wáéíóúñ])[\s,.:;!¡?-]*",
-    re.IGNORECASE,
-)
+# Sólo se manda lo que empieza con «Claude»: así no se cuelan conversaciones de la habitación ni frases que el
+# reconocedor inventa con ruido. Dicho en castellano, «Claude» sale de muchas formas (cloud, clou, clod, claud,
+# klaud, glaud…) y a veces con algo delante («bueno, cloud…»): vale cualquiera de esas en las primeras palabras.
+PARECE_CLAUDE = re.compile(r"^[ckg]l(?:au|ou|ao|a|o|á|ó)u?(?:d|t|th)?(?:e|i)?(?:'?s)?$", re.IGNORECASE)
+PALABRAS_DELANTE = 2  # cuántas palabras puede haber antes de «Claude»
+TRAS_LA_PALABRA = re.compile(r"^[\s,.:;!¡?-]*")
 MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "mm", "mmm", "hm", "hmm", "ah", "uh", "este", "o", "sea", "aja", "ajá"}
 
 
@@ -74,8 +73,14 @@ def _parece_ingles(texto: str) -> bool:
 
 def palabra_clave(texto: str) -> str | None:
     """Lo que sigue a «Claude» al principio de la frase ("" si se dijo sólo eso), o None si no empieza así."""
-    m = PALABRA_CLAVE.match(str(texto or ""))
-    return None if m is None else texto[m.end():].strip()
+    texto = str(texto or "")
+    for i, m in enumerate(re.finditer(r"[\wáéíóúüñ']+", texto)):
+        if i > PALABRAS_DELANTE:
+            return None
+        if PARECE_CLAUDE.match(m.group()):
+            resto = texto[m.end():]
+            return resto[TRAS_LA_PALABRA.match(resto).end():].strip()
+    return None
 
 
 def filtrar(texto: str, dichos: list[str]) -> str | None:
@@ -238,7 +243,9 @@ class Oido:
             return
         if resto is None:
             if self.ahora() > self._llamado_hasta:
-                log.info("descarté una frase de %d palabras: no empieza con «Claude» (pico %.3f)", len(_palabras(texto)), pico)
+                # sólo las dos primeras palabras, para ver cómo escribe el reconocedor «Claude»; el resto no va al registro
+                log.info("descarté una frase de %d palabras: no empieza con «Claude» (empieza «%s», pico %.3f)",
+                         len(_palabras(texto)), " ".join(_palabras(texto)[:2]), pico)
                 return
             resto = texto
         self._llamado_hasta = 0.0
