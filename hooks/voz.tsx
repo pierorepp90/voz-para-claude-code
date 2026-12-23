@@ -274,21 +274,20 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const { Box, Button } = $.ui.resolve(e)
+    const { Box, Button, Select } = $.ui.resolve(e)
     const actual = await read($, estado)
     const elegido = await read($, nivel)
     return (
       <Box justifyContent="flex-end" gap={1}>
-        {NIVELES.map(n => (
-          <Button
-            key={`nivel-${n}`}
-            variant={n === elegido ? 'primary' : 'secondary'}
-            label={NOMBRE_NIVEL[n]}
-            onPress={async () => {
-              await elegirNivel($, n)
-            }}
-          />
-        ))}
+        <Select
+          key="detalle"
+          label="Detalle"
+          value={elegido}
+          options={NIVELES.map(n => ({ value: n, label: NOMBRE_NIVEL[n] }))}
+          onSelect={async valor => {
+            if (NIVELES.includes(valor as VozNivel)) await elegirNivel($, valor as VozNivel)
+          }}
+        />
         <Button
           key="voz"
           plain

@@ -423,16 +423,15 @@ test('resumen_no_lee_los_pasos', async ($, on) => {
   expect(m.dichos()).toEqual([])
 })
 
-test('botones_de_nivel', async ($, on) => {
+test('desplegable_de_detalle', async ($, on) => {
   mundo(on)
   on('classic.UserPromptSubmit', () => ({}))
   const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
-  const variante = async (k: string) => (await ui.find({ type: 'Button', key: k }))?.props.variant
-  expect(await variante('nivel-resumen')).toBe('primary')
-  expect(await variante('nivel-todo')).toBe('secondary')
-  await ui.press({ key: 'nivel-todo' })
-  expect(await variante('nivel-todo')).toBe('primary')
-  expect(await variante('nivel-resumen')).toBe('secondary')
+  const detalle = async () => (await ui.find({ type: 'Select', key: 'detalle' }))?.props
+  expect((await detalle())?.value).toBe('resumen')
+  expect(((await detalle())?.options as { value: string }[]).map(o => o.value)).toEqual(['resumen', 'medio', 'todo'])
+  await ui.select({ key: 'detalle', value: 'todo' })
+  expect((await detalle())?.value).toBe('todo')
   expect((await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })).additionalContext).toEqual([INSTRUCCION_TODO])
   await ui.unmount()
 })
