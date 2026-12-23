@@ -1,6 +1,7 @@
 // Qué decir en voz alta a partir de la respuesta final de Claude.
 
 const MAX_PALABRAS = 40;
+const MAX_PALABRAS_MEDIO = 120;
 const MAX_PALABRAS_DETALLE = 1500;
 
 /** Quita los bloques de código (``` o ~~~), que nunca se leen ni contienen marcas válidas. */
@@ -20,8 +21,8 @@ export function extraerResumen(mensaje) {
   return texto ? texto : null;
 }
 
-/** Deja sólo texto corriente, sin código, rutas, enlaces ni símbolos: hasta 2 frases y 40 palabras. */
-function limpiar(texto) {
+/** Deja sólo texto corriente, sin código, rutas, enlaces ni símbolos: hasta `frases` frases y `max` palabras. */
+function limpiar(texto, frases = 2, max = MAX_PALABRAS) {
   let s = sinBloques(String(texto ?? ''));
   s = s.replace(/<!--[\s\S]*?-->/g, ' ');
   s = s
@@ -30,8 +31,7 @@ function limpiar(texto) {
     .join('\n');
   s = enLinea(s);
   if (!/\p{L}/u.test(s)) return '';
-  const frases = s.split(/(?<=[.!?…])\s+/).slice(0, 2).join(' ');
-  return cortar(frases, MAX_PALABRAS);
+  return cortar(s.split(/(?<=[.!?…])\s+/).slice(0, frases).join(' '), max);
 }
 
 /** Corta en `max` palabras, terminando en «…». */
@@ -65,6 +65,12 @@ export function respaldo(mensaje) {
 export function textoParaDecir(mensaje) {
   const resumen = extraerResumen(mensaje);
   return resumen !== null ? limpiar(resumen) : respaldo(mensaje);
+}
+
+/** El cierre del nivel medio: hasta 6 frases y 120 palabras. */
+export function textoMedio(mensaje) {
+  const resumen = extraerResumen(mensaje);
+  return limpiar(resumen !== null ? resumen : mensaje, 6, MAX_PALABRAS_MEDIO);
 }
 
 /** La respuesta entera para leer con Ctrl+Alt+D: sin código, tablas, rutas ni el resumen de voz; títulos y puntos con pausa. */

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extraerResumen, respaldo, textoParaDecir, textoDetalle } from '../hooks/texto.mjs';
+import { extraerResumen, respaldo, textoParaDecir, textoDetalle, textoMedio } from '../hooks/texto.mjs';
 
 const palabras = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 
@@ -109,4 +109,12 @@ test('textoDetalle: sin restos de puntuación', () => {
   assert.equal(textoDetalle('- `a.js`\n- `b.js`\n- Pruebas'), 'Pruebas.');
   assert.equal(textoDetalle('**Qué cambió:**\n- El gancho (`textoDetalle`) manda el detalle'), 'Qué cambió:\nEl gancho manda el detalle.');
   assert.equal(textoDetalle('Archivos:\n- `voz/x.mjs`: agrega X'), 'Archivos:\nagrega X.');
+});
+
+test('textoMedio deja hasta seis frases y corta en 120 palabras', () => {
+  const siete = 'Uno. Dos. Tres. Cuatro. Cinco. Seis. Siete.';
+  assert.equal(textoMedio(`Hecho.\n\n<!-- voz: ${siete} -->`), 'Uno. Dos. Tres. Cuatro. Cinco. Seis.');
+  const largo = Array.from({ length: 150 }, () => 'palabra').join(' ') + '.';
+  assert.equal(textoMedio(`<!-- voz: ${largo} -->`).split(' ').length, 120);
+  assert.equal(textoMedio('Sin marca. Lee el texto corriente.'), 'Sin marca. Lee el texto corriente.');
 });

@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { INSTRUCCION } from './instruccion'
+import { INSTRUCCION, INSTRUCCION_MEDIO, INSTRUCCION_TODO } from './instruccion'
 
 const DATOS = 'C:/datos'
 const AREA = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} }
@@ -119,13 +119,13 @@ test('boton_alterna', async ($, on) => {
   const m = mundo(on)
   for (const surface of ['vscode', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...BOTON, surface })
-    expect((await ui.find({ type: 'Button' }))?.props.label).toBe('🔊')
+    expect((await ui.find({ type: 'Button', key: 'voz' }))?.props.label).toBe('🔊')
     await ui.press({ key: 'voz' })
     expect(m.pedidos.some(p => p.url.endsWith('/callar'))).toBe(true)
     expect(m.pedidos.some(p => p.url.endsWith('/apagar'))).toBe(true)
-    expect((await ui.find({ type: 'Button' }))?.props.label).toBe('🔇')
+    expect((await ui.find({ type: 'Button', key: 'voz' }))?.props.label).toBe('🔇')
     await ui.press({ key: 'voz' })
-    expect((await ui.find({ type: 'Button' }))?.props.label).toBe('🔊')
+    expect((await ui.find({ type: 'Button', key: 'voz' }))?.props.label).toBe('🔊')
     await ui.unmount()
   }
 })
@@ -154,7 +154,7 @@ test('preparando_muestra_reloj', async ($, on) => {
   mundo(on, { prendido: false, preparacion: 'paquetes' })
   await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
   const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
-  expect((await ui.find({ type: 'Button' }))?.props.label).toBe('⏳')
+  expect((await ui.find({ type: 'Button', key: 'voz' }))?.props.label).toBe('⏳')
   await ui.unmount()
   expect(await comando($, '')).toContain('Preparando la voz')
 })
@@ -336,4 +336,110 @@ test('comando_sin_recuadro_y_con_recuadro', async ($, on) => {
   await m.reloj.advance(10 * 60 * 1000)
   await m.reloj.settle()
   expect(hojas[hoja]).toBe('body{}')
+})
+
+const PASO = { turnId: 't1', index: 0, model: 'm', messageCount: 1 }
+
+/** Lo que el modelo escribe en un paso: textos y, si los hay, herramientas. */
+function paso(on: any, piezas: ({ texto: string } | { herramienta: string })[]) {
+  on('turn.step', async function* () {
+    let bloque = 0
+    for (const p of piezas) {
+      if ('texto' in p) yield { kind: 'text', index: bloque, text: p.texto }
+      else yield { kind: 'tool', index: ++bloque, id: 'h' + bloque, name: p.herramienta }
+    }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: null }
+    return { turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+}
+
+async function leerPaso($: any, extra: Record<string, unknown> = {}) {
+  const corriente = $.turn.step({ ...PASO, ...extra })
+  for await (const _ of corriente) {
+    // se consume como lo haría el motor
+  }
+}
+
+test('nivel_medio_pide_un_cierre_mas_largo', async ($, on) => {
+  mundo(on, { store: { nivel: 'medio' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  const r = await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })
+  expect(r.additionalContext).toEqual([INSTRUCCION_MEDIO])
+})
+
+test('nivel_todo_pide_notas_entre_pasos', async ($, on) => {
+  mundo(on, { store: { nivel: 'todo' } })
+  on('classic.UserPromptSubmit', () => ({}))
+  const r = await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })
+  expect(r.additionalContext).toEqual([INSTRUCCION_TODO])
+})
+
+test('medio_lee_hasta_seis_frases', async ($, on) => {
+  const m = mundo(on, { store: { nivel: 'medio' } })
+  on('classic.Stop', () => ({}))
+  const cierre = 'Arreglé el botón. Pasan las pruebas. Falta publicar. Lo subo cuando digas. Revisá el panel.'
+  await $.classic.Stop({ stop_hook_active: false, last_assistant_message: `Hecho.\n\n<!-- voz: ${cierre} -->`, cwd: 'C:/p' })
+  expect(m.dichos()).toEqual([cierre])
+})
+
+test('todo_lee_la_nota_antes_de_cada_paso', async ($, on) => {
+  const m = mundo(on, { store: { nivel: 'todo' } })
+  paso(on, [{ texto: 'Busco por qué ' }, { texto: 'no se fue el recuadro.' }, { herramienta: 'Bash' }])
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await leerPaso($)
+  expect(m.dichos()).toEqual(['Busco por qué no se fue el recuadro.'])
+})
+
+test('todo_lee_la_respuesta_final_sin_codigo', async ($, on) => {
+  const m = mundo(on, { store: { nivel: 'todo' } })
+  paso(on, [{ texto: 'Quedó listo.\n\n```ts\nconst x = 1\n```\n\nRecargá la ventana.\n\n<!-- voz: Listo. -->' }])
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await leerPaso($)
+  expect(m.dichos()).toEqual(['Quedó listo.\nRecargá la ventana.'])
+})
+
+test('todo_no_repite_al_terminar', async ($, on) => {
+  const m = mundo(on, { store: { nivel: 'todo' } })
+  on('classic.Stop', () => ({}))
+  await $.classic.Stop({ stop_hook_active: false, last_assistant_message: 'Quedó listo.\n\n<!-- voz: Listo. -->', cwd: 'C:/p' })
+  expect(m.dichos()).toEqual([])
+})
+
+test('todo_no_lee_subagentes_ni_callado', async ($, on) => {
+  const m = mundo(on, { store: { nivel: 'todo', silenciados: ['c:/callado'] } })
+  paso(on, [{ texto: 'Nota de un ayudante.' }])
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await leerPaso($, { agentId: 'a1' })
+  await $.session.start({ cwd: 'C:/callado', surface: 'vscode', isInteractive: true })
+  await leerPaso($)
+  expect(m.dichos()).toEqual([])
+})
+
+test('resumen_no_lee_los_pasos', async ($, on) => {
+  const m = mundo(on)
+  paso(on, [{ texto: 'Busco algo.' }, { herramienta: 'Bash' }])
+  await $.session.start({ cwd: 'C:/p', surface: 'vscode', isInteractive: true })
+  await leerPaso($)
+  expect(m.dichos()).toEqual([])
+})
+
+test('botones_de_nivel', async ($, on) => {
+  mundo(on)
+  on('classic.UserPromptSubmit', () => ({}))
+  const ui = await $.ui.mount({ ...BOTON, surface: 'vscode' })
+  const variante = async (k: string) => (await ui.find({ type: 'Button', key: k }))?.props.variant
+  expect(await variante('nivel-resumen')).toBe('primary')
+  expect(await variante('nivel-todo')).toBe('secondary')
+  await ui.press({ key: 'nivel-todo' })
+  expect(await variante('nivel-todo')).toBe('primary')
+  expect(await variante('nivel-resumen')).toBe('secondary')
+  expect((await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })).additionalContext).toEqual([INSTRUCCION_TODO])
+  await ui.unmount()
+})
+
+test('comando_de_nivel', async ($, on) => {
+  mundo(on)
+  on('classic.UserPromptSubmit', () => ({}))
+  expect(await comando($, 'medio')).toContain('medio')
+  expect((await $.classic.UserPromptSubmit({ prompt: 'hola', cwd: 'C:/p' })).additionalContext).toEqual([INSTRUCCION_MEDIO])
 })

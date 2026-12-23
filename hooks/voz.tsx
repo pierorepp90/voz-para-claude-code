@@ -1,22 +1,26 @@
 // La voz de Claude Code: le pide a Claude un cierre hablado, lo dice al terminar, avisa cuando Claude espera,
-// registra /voz y dibuja el botón 🔊/🔇 arriba a la derecha de la caja de escribir.
+// registra /voz y dibuja arriba a la derecha de la caja de escribir el nivel de lectura y el botón 🔊/🔇.
+// Niveles: resumen (el cierre corto de siempre), medio (un cierre más completo) y todo (cada nota entre pasos,
+// mientras Claude trabaja, y la respuesta entera al final).
 // Ningún hook molesta a Claude Code: cada uno atrapa sus errores y sigue con next(e). En sesiones no
 // interactivas (claude -p, el SDK) la voz no hace nada.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { VozEstado } from '../types'
+import type { VozEstado, VozNivel } from '../types'
 import {
   activar,
   estaSilenciado,
+  guardarNivel,
   guardarPreferencia,
   importarSilenciados,
+  leerNivel,
   leerPreferencia,
   leerPreparacion,
   nombre,
   silenciar,
 } from './datos'
-import { INSTRUCCION } from './instruccion'
+import { INSTRUCCION, INSTRUCCION_MEDIO, INSTRUCCION_TODO } from './instruccion'
 import { aplicarRecuadro, CADA_MS, guardarSinRecuadro, quiereSinRecuadro } from './recuadro'
 import {
   apagarServicio,
@@ -28,11 +32,26 @@ import {
   noArranca,
   type Resultado,
 } from './servicio'
-import { textoDetalle, textoParaDecir } from './texto.mjs'
+import { textoDetalle, textoMedio, textoParaDecir } from './texto.mjs'
 
 type $ = EngineInterface
 
 const estado = atom({ plugin: 'voz', key: 'estado' } as const, 'prendida' as VozEstado)
+const nivel = atom({ plugin: 'voz', key: 'nivel' } as const, 'resumen' as VozNivel)
+
+const NIVELES: VozNivel[] = ['resumen', 'medio', 'todo']
+const NOMBRE_NIVEL: Record<VozNivel, string> = { resumen: 'Resumen', medio: 'Medio', todo: 'Todo' }
+const INSTRUCCIONES: Record<VozNivel, string> = { resumen: INSTRUCCION, medio: INSTRUCCION_MEDIO, todo: INSTRUCCION_TODO }
+const QUE_LEE: Record<VozNivel, string> = {
+  resumen: 'la voz lee el resumen corto del final',
+  medio: 'la voz lee un cierre más completo, de hasta seis frases',
+  todo: 'la voz lee las notas entre pasos mientras trabajo y la respuesta entera al final',
+}
+
+async function elegirNivel($: $, n: VozNivel): Promise<void> {
+  await guardarNivel($, n)
+  await update($, nivel, () => n)
+}
 
 const AVISOS: Record<string, string> = {
   permission_prompt: 'Claude te pide permiso.',
@@ -103,7 +122,8 @@ async function textoEstado($: $, cwd: string | undefined, recien?: Resultado): P
       : (await leerPreferencia($)) === 'prendida' && prep?.paso === 'lista' && !(await noArranca($))
         ? 'La voz se prende con tu próximo pedido'
         : 'La voz está apagada'
-  const partes = [`${voz}, y ${(await estaSilenciado($, cwd)) ? 'este proyecto está callado' : 'este proyecto habla'}.`]
+  const n = await leerNivel($)
+  const partes = [`${voz}, y ${(await estaSilenciado($, cwd)) ? 'este proyecto está callado' : 'este proyecto habla'}. Nivel ${n}: ${QUE_LEE[n]}.`]
   if (prep && prep.paso === 'error') partes.push(`No se pudo preparar la voz: ${prep.detalle ?? ''}. Para reintentar: /voz prender.`)
   else if (prep && prep.paso !== 'lista') partes.push(`Preparando la voz: ${prep.detalle ?? ''}`)
   else if (!servicio && (await noArranca($))) partes.push('La voz no arranca: mirá registro.txt en la carpeta de datos del plugin. Para reintentar: /voz prender.')
@@ -121,12 +141,14 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'voz',
-        description: 'Voz de Claude: silencio, activar, prender, apagar o el estado',
-        argumentHint: '[silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
+        description: 'Voz de Claude: cuánto lee (resumen, medio, todo), silencio, activar, prender, apagar o el estado',
+        argumentHint: '[resumen | medio | todo | silencio | activar | prender | apagar | sin-recuadro | con-recuadro]',
         immediate: true,
       })
       if (!interactiva) return next(e)
       await importarSilenciados($)
+      const guardado = await leerNivel($)
+      await update($, nivel, () => guardado)
       await refrescar($)
       $.clock.every(5000, () => {
         refrescar($).catch(() => {})
@@ -156,7 +178,7 @@ export const register: Register = on => {
       const servicio = await asegurarServicio($)
       if (servicio === 'prendida') await marcarActiva($, e.session_id)
       if (servicio !== 'prendida' && servicio !== 'lanzada') return r
-      return { ...r, additionalContext: [...(r.additionalContext ?? []), INSTRUCCION] }
+      return { ...r, additionalContext: [...(r.additionalContext ?? []), INSTRUCCIONES[await leerNivel($)]] }
     } catch {
       return r
     }
@@ -165,14 +187,42 @@ export const register: Register = on => {
   on('classic.Stop', async ($, e, next) => {
     try {
       if (interactiva && !e.agent_id && !e.stop_hook_active && !(await estaSilenciado($, e.cwd)) && (await leerPreferencia($)) === 'prendida') {
-        const mensaje = e.last_assistant_message ?? ''
-        const texto = textoParaDecir(mensaje)
-        if (texto) await decir($, texto, { detalle: textoDetalle(mensaje), sesion: e.session_id })
+        const n = await leerNivel($)
+        // en «todo» la respuesta ya se leyó entera paso por paso
+        if (n !== 'todo') {
+          const mensaje = e.last_assistant_message ?? ''
+          const texto = n === 'medio' ? textoMedio(mensaje) : textoParaDecir(mensaje)
+          if (texto) await decir($, texto, { detalle: textoDetalle(mensaje), sesion: e.session_id })
+        }
       }
     } catch {
       // nada que decir
     }
     return next(e)
+  })
+
+  // En «todo»: lo que Claude escribe en cada paso se lee cuando arranca una herramienta o termina el paso.
+  on('turn.step', async function* ($, e, next) {
+    let texto = ''
+    let leido = false
+    const leer = async () => {
+      if (leido) return
+      leido = true
+      try {
+        const t = textoDetalle(texto)
+        if (!t || !interactiva || e.agentId) return
+        if ((await leerNivel($)) !== 'todo' || (await leerPreferencia($)) === 'apagada' || (await estaSilenciado($, cwd))) return
+        await decir($, t)
+      } catch {
+        // nada que decir
+      }
+    }
+    for await (const c of next(e)) {
+      yield c
+      if (c.kind === 'text') texto += c.text
+      else if (c.kind === 'tool' || c.kind === 'stop') await leer()
+    }
+    await leer()
   })
 
   on('classic.Notification', async ($, e, next) => {
@@ -209,11 +259,16 @@ export const register: Register = on => {
         await guardarSinRecuadro($, false)
         await aplicarRecuadro($, false)
         return { text: `Listo: el botón vuelve a tener su recuadro. ${RECARGAR}` }
+      case 'resumen':
+      case 'medio':
+      case 'todo':
+        await elegirNivel($, opcion)
+        return { text: `Listo: nivel ${opcion}, ${QUE_LEE[opcion]}.` }
       case '':
       case 'estado':
         return { text: await textoEstado($, aqui) }
       default:
-        return { text: 'Opciones de /voz: silencio, activar, prender, apagar, sin-recuadro, con-recuadro (sin nada, dice el estado).' }
+        return { text: 'Opciones de /voz: resumen, medio, todo, silencio, activar, prender, apagar, sin-recuadro, con-recuadro (sin nada, dice el estado).' }
     }
   })
 
@@ -221,8 +276,19 @@ export const register: Register = on => {
     if (e.props.hasSurvey) return next(e)
     const { Box, Button } = $.ui.resolve(e)
     const actual = await read($, estado)
+    const elegido = await read($, nivel)
     return (
-      <Box justifyContent="flex-end">
+      <Box justifyContent="flex-end" gap={1}>
+        {NIVELES.map(n => (
+          <Button
+            key={`nivel-${n}`}
+            variant={n === elegido ? 'primary' : 'secondary'}
+            label={NOMBRE_NIVEL[n]}
+            onPress={async () => {
+              await elegirNivel($, n)
+            }}
+          />
+        ))}
         <Button
           key="voz"
           plain

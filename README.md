@@ -21,11 +21,19 @@ Para que te lleguen las versiones nuevas sin hacer nada, prendé las actualizaci
 
 **El botón.** Arriba a la derecha de la caja donde escribís hay un parlante. Con ondas (🔊) la voz está prendida; tachado (🔇), apagada. Tocalo para cambiar. Apagada no se vuelve a prender sola. Si muestra ⚠️, algo falló: `/voz` dice qué, y tocar el botón vuelve a intentar.
 
+**Cuánto lee.** Al lado del parlante elegís el nivel; el marcado es el que está en uso, y vale para todos los proyectos:
+
+- **Resumen:** una o dos frases al final de cada respuesta: qué hizo y en qué quedó.
+- **Medio:** un cierre más completo, de hasta seis frases: qué hizo, qué encontró y qué falta.
+- **Todo:** mientras trabaja, lee cada nota corta que Claude escribe antes de un paso («ahora busco por qué falla la prueba…»), y al final la respuesta entera en tono de charla. Saltea el código, las tablas y las rutas. Sirve para estar al tanto sin mirar la pantalla.
+
 **El comando `/voz`.**
 
 - `/voz` dice cómo está: prendida o apagada, y si este proyecto habla.
 - `/voz silencio` calla el proyecto donde estás (y sus subcarpetas). `/voz activar` lo hace hablar de nuevo.
 - `/voz prender` y `/voz apagar` hacen lo mismo que el botón.
+- `/voz resumen`, `/voz medio` y `/voz todo` eligen cuánto lee, como los botones.
+- `/voz sin-recuadro` (sólo en Visual Studio Code) saca el recuadro «From the voz plugin» que la extensión dibuja alrededor de los botones. Para eso agrega una regla de estilo a los archivos de la extensión de Claude Code, y la vuelve a poner sola después de cada actualización. Hay que recargar la ventana para verlo (Ctrl+Shift+P › Developer: Reload Window). `/voz con-recuadro` lo deja como estaba.
 
 **Las teclas** (andan desde cualquier programa):
 

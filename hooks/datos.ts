@@ -2,6 +2,8 @@
 // (se conservan entre sesiones y actualizaciones); la preparación la escribe preparar.py en la carpeta de datos.
 import type { EngineInterface } from 'claude-code'
 
+import type { VozNivel } from '../types'
+
 type $ = EngineInterface
 
 export type Preferencia = 'prendida' | 'apagada'
@@ -88,4 +90,14 @@ export async function importarSilenciados($: $): Promise<void> {
   } catch {
     // no hay instalación anterior
   }
+}
+
+/** Cuánto lee la voz: el resumen (lo de siempre), un cierre más largo, o todo. Vale para todos los proyectos. */
+export async function leerNivel($: $): Promise<VozNivel> {
+  const v = await $.store.get('nivel')
+  return v === 'medio' || v === 'todo' ? v : 'resumen'
+}
+
+export async function guardarNivel($: $, nivel: VozNivel): Promise<void> {
+  await $.store.set('nivel', nivel)
 }
